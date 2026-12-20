@@ -1,0 +1,79 @@
+models:
+  qwen3-4b:
+    id: qwen3:4b
+    display_name: Qwen 3 4B
+    capability: chat
+    backend: ollama
+    model_type: text
+    precision: fp16
+    device: auto
+    vram_requirement_mb: 4000
+    ram_requirement_mb: 8000
+    parameters:
+      max_tokens: 4096
+      temperature: 0.7
+    available: true
+
+  gemma3-4b:
+    id: gemma3:4b
+    display_name: Gemma 3 4B
+    capability: vision
+    backend: ollama
+    model_type: multimodal
+    precision: fp16
+    device: auto
+    vram_requirement_mb: 4000
+    ram_requirement_mb: 8000
+    parameters:
+      max_tokens: 4096
+    available: true
+
+  nomic-embed-text:
+    id: nomic-embed-text
+    display_name: Nomic Embed Text
+    capability: embeddings
+    backend: ollama
+    model_type: embedding
+    precision: fp16
+    embedding_dimension: 768
+    device: auto
+    vram_requirement_mb: 1000
+    ram_requirement_mb: 2000
+    available: true
+
+  sd15:
+    id: stable-diffusion-v1-5/stable-diffusion-v1-5
+    display_name: Stable Diffusion 1.5
+    capability: image_generation
+    backend: diffusers
+    model_type: diffusion
+    precision: fp16
+    device: cuda
+    vram_requirement_mb: 4000
+    ram_requirement_mb: 6000
+    parameters:
+      steps: 20
+      guidance_scale: 7.5
+      width: 512
+      height: 512
+    available: true
+
+  wan21-t2v-1.3b:
+    id: wan2.1_t2v_1.3B_fp16
+    display_name: Wan 2.1 Text-to-Video 1.3B
+    capability: video_generation
+    backend: comfyui
+    model_type: video_diffusion
+    precision: fp16
+    device: cuda
+    vram_requirement_mb: 6000
+    ram_requirement_mb: 10000
+    parameters:
+      frames: 17
+      fps: 16
+      steps: 20
+      cfg: 6
+      width: 480
+      height: 272
+    available: false
+    note: "Requires ComfyUI to be running externally and workflow JSON to be configured"

@@ -1,0 +1,29 @@
+version: '3.8'
+
+services:
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: ai-ollama-init
+    runtime: nvidia
+    volumes:
+      - ollama_data:/root/.ollama
+      - /home/xeno/ai-data/ollama/models:/root/.ollama/models
+    networks:
+      - ai-network
+    entrypoint: >
+      sh -c "
+      ollama serve &
+      sleep 10 &&
+      ollama pull qwen3:4b &&
+      ollama pull gemma3:4b &&
+      ollama pull nomic-embed-text &&
+      echo 'Models pulled successfully'
+      "
+
+networks:
+  ai-network:
+    external: true
+
+volumes:
+  ollama_data:
+    external: true

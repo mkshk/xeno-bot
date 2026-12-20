@@ -1,0 +1,96 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ai-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ai_server
+      POSTGRES_USER: ai_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-7954fecce4024a0513417871042c07d65689454c69ac7c9ceb017fae863470f3}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - ai-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ai_admin -d ai_server"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ai-ollama
+    runtime: nvidia
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+      - /home/xeno/ai-data/ollama/models:/root/.ollama/models
+    ports:
+      - "127.0.0.1:11434:11434"
+    networks:
+      - ai-network
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+      - OLLAMA_ORIGINS=*
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-api
+    runtime: nvidia
+    restart: unless-stopped
+    volumes:
+      - ./app:/app/app
+      - ./config:/app/config
+      - ./generated:/app/generated
+      - ./migrations:/app/migrations
+      - ./alembic.ini:/app/alembic.ini
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - ai-network
+    environment:
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_DB=ai_server
+      - POSTGRES_USER=ai_admin
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-7954fecce4024a0513417871042c07d65689454c69ac7c9ceb017fae863470f3}
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - COMFYUI_HOST=host.docker.internal
+      - COMFYUI_PORT=8188
+      - APP_ENV=production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+networks:
+  ai-network:
+    driver: bridge
+    name: ai-network
+
+volumes:
+  postgres_data:
+    name: ai-postgres-data
+  ollama_data:
+    name: ai-ollama-data
