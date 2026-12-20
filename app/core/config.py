@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     postgres_user: str = "ai_admin"
     postgres_password: str = ""
 
-    comfyui_host: str = "host.docker.internal"
+    comfyui_host: str = "comfyui" if os.path.exists("/.dockerenv") else "127.0.0.1"
     comfyui_port: int = 8188
 
     generated_dir: Path = Path("/app/generated") if os.path.exists("/app") else Path(__file__).resolve().parents[2] / "generated"

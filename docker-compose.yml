@@ -43,6 +43,34 @@ services:
       retries: 5
       start_period: 40s
 
+  comfyui:
+    build:
+      context: ./ComfyUI
+      dockerfile: Dockerfile
+    container_name: ai-comfyui
+    runtime: nvidia
+    restart: unless-stopped
+    volumes:
+      - comfyui_models:/app/ComfyUI/models
+      - comfyui_output:/app/ComfyUI/output
+      - comfyui_input:/app/ComfyUI/input
+      - comfyui_user:/app/ComfyUI/user
+      - ./ComfyUI/models:/app/ComfyUI/models
+      - ./generated:/app/ComfyUI/output
+    ports:
+      - "127.0.0.1:8188:8188"
+    networks:
+      - ai-network
+    environment:
+      - COMFYUI_HOST=0.0.0.0
+      - COMFYUI_PORT=8188
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8188/system_stats"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
   api:
     build:
       context: .
@@ -67,7 +95,7 @@ services:
       - POSTGRES_USER=ai_admin
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-7954fecce4024a0513417871042c07d65689454c69ac7c9ceb017fae863470f3}
       - OLLAMA_BASE_URL=http://ollama:11434
-      - COMFYUI_HOST=host.docker.internal
+      - COMFYUI_HOST=comfyui
       - COMFYUI_PORT=8188
       - APP_ENV=production
     depends_on:
@@ -75,8 +103,8 @@ services:
         condition: service_healthy
       ollama:
         condition: service_healthy
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      comfyui:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -94,3 +122,11 @@ volumes:
     name: ai-postgres-data
   ollama_data:
     name: ai-ollama-data
+  comfyui_models:
+    name: ai-comfyui-models
+  comfyui_output:
+    name: ai-comfyui-output
+  comfyui_input:
+    name: ai-comfyui-input
+  comfyui_user:
+    name: ai-comfyui-user

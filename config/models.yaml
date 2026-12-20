@@ -75,5 +75,5 @@ models:
       cfg: 6
       width: 480
       height: 272
-    available: false
-    note: "Requires ComfyUI to be running externally and workflow JSON to be configured"
+    available: true
+    note: "Requires ComfyUI workflow JSON to be configured in config/wan2.1_t2v_workflow.json"

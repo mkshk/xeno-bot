@@ -66,8 +66,20 @@ generated/
 *.mp4
 *.avi
 
-# ComfyUI (separate repo)
-ComfyUI/
+# ComfyUI - Exclude only large model files and caches
+ComfyUI/.venv/
+ComfyUI/.git/
+ComfyUI/__pycache__/
+ComfyUI/models/checkpoints/*.safetensors
+ComfyUI/models/vae/*.safetensors
+ComfyUI/models/diffusion_models/*.safetensors
+ComfyUI/models/text_encoders/*.safetensors
+ComfyUI/output/*
+ComfyUI/input/*
+ComfyUI/user/
+ComfyUI/custom_nodes/
+ComfyUI/.ci/
+ComfyUI/.github/
 
 # LTX-Video (separate repo, exclude entirely)
 LTX-Video/
