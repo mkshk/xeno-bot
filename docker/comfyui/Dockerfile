@@ -5,21 +5,25 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
+ARG COMFYUI_REPO=https://github.com/comfyanonymous/ComfyUI.git
+ARG COMFYUI_REF=v0.49.0
+
 WORKDIR /app/ComfyUI
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        curl ffmpeg libgl1 libglib2.0-0 \
+        curl ffmpeg git libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
+
+# Fetch upstream ComfyUI at a pinned release; its source is not vendored in this repo.
+RUN git clone --depth 1 --branch "${COMFYUI_REF}" "${COMFYUI_REPO}" /app/ComfyUI \
+    && rm -rf /app/ComfyUI/.git
 
 # Drop GUI-only packages (frontend, workflow templates, embedded docs) and torch
 # (already provided by the base image). Only the inference engine is installed.
-COPY ComfyUI/requirements.txt /tmp/comfy-requirements.txt
 RUN grep -viE '^(comfyui-frontend-package|comfyui-workflow-templates|comfyui-embedded-docs|torch|torchvision|torchaudio)' \
-        /tmp/comfy-requirements.txt > /tmp/comfy-requirements-headless.txt \
+        /app/ComfyUI/requirements.txt > /tmp/comfy-requirements-headless.txt \
     && pip install -r /tmp/comfy-requirements-headless.txt
-
-COPY ComfyUI /app/ComfyUI
 
 RUN mkdir -p /app/ComfyUI/models/checkpoints /app/ComfyUI/models/diffusion_models \
         /app/ComfyUI/models/text_encoders /app/ComfyUI/models/vae \

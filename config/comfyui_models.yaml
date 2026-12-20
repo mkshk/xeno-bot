@@ -1,4 +1,4 @@
-# Model files pulled into the ComfyUI models volume by docker/comfyui/download_models.sh.
+# Model files pulled into the ComfyUI models volume by docker/comfyui/download_models.py.
 # `target` is relative to ComfyUI/models/. Filenames must match config/models.yaml.
 # Hugging Face repos are public; set HF_TOKEN if a repo rate-limits anonymous downloads.
 models:

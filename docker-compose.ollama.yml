@@ -1,29 +1,30 @@
 version: '3.8'
 
+# One-shot helper: pulls every Ollama model listed in config/models.yaml.
+# Run after the main stack is up: docker compose -f docker-compose.ollama.yml run --rm ollama-init
 services:
   ollama-init:
     image: ollama/ollama:latest
     container_name: ai-ollama-init
-    runtime: nvidia
     volumes:
-      - ollama_data:/root/.ollama
+      - ai-ollama-data:/root/.ollama
       - /home/xeno/ai-data/ollama/models:/root/.ollama/models
-    networks:
-      - ai-network
     entrypoint: >
       sh -c "
       ollama serve &
-      sleep 10 &&
+      sleep 5 &&
+      ollama pull qwen3:8b &&
       ollama pull qwen3:4b &&
+      ollama pull llama3.1:8b &&
       ollama pull gemma3:4b &&
-      ollama pull nomic-embed-text &&
+      ollama pull qwen2.5-coder:7b &&
+      ollama pull qwen2.5vl:7b &&
+      ollama pull qwen2.5vl:3b &&
+      ollama pull qwen3-embedding:0.6b &&
+      ollama pull bge-m3 &&
       echo 'Models pulled successfully'
       "
 
-networks:
-  ai-network:
-    external: true
-
 volumes:
-  ollama_data:
+  ai-ollama-data:
     external: true
