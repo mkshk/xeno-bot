@@ -81,8 +81,13 @@ ComfyUI/custom_nodes/
 ComfyUI/.ci/
 ComfyUI/.github/
 
-# LTX-Video (separate repo, exclude entirely)
-LTX-Video/
+# LTX-Video - Exclude only large model files and caches
+LTX-Video/.git/
+LTX-Video/.venv-video/
+LTX-Video/__pycache__/
+LTX-Video/models/*
+LTX-Video/output/*
+LTX-Video/.pytest_cache/
 
 
 # Hugging Face cache

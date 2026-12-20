@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+
+# Virtual Environment
+.venv-video/
+venv/
+ENV/
+env/
+
+# Models (too large for repo)
+models/
+*.safetensors
+*.bin
+*.gguf
+
+# Output
+output/
+*.mp4
+*.webm
+*.avi
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db

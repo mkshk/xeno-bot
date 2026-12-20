@@ -77,3 +77,22 @@ models:
       height: 272
     available: true
     note: "Requires ComfyUI workflow JSON to be configured in config/wan2.1_t2v_workflow.json"
+
+  ltx-video:
+    id: ltx-video
+    display_name: LTX-Video
+    capability: video_generation
+    backend: ltxvideo
+    model_type: video_diffusion
+    precision: fp16
+    device: cuda
+    vram_requirement_mb: 8000
+    ram_requirement_mb: 12000
+    parameters:
+      frames: 41
+      fps: 24
+      steps: 20
+      width: 512
+      height: 512
+    available: false
+    note: "LTX-Video backend not yet implemented. Use ComfyUI Wan 2.1 for video generation."
