@@ -92,6 +92,51 @@ services:
     profiles:
       - ltxvideo
 
+  seaweedfs-s3:
+    image: chrislusf/seaweedfs:3.80
+    container_name: ai-seaweedfs
+    restart: unless-stopped
+    command: server -dir=/data -s3 -s3.port=8333 -s3.filerDir=/data/filer
+    environment:
+      - AWS_ACCESS_KEY_ID=xeno
+      - AWS_SECRET_ACCESS_KEY=xeno-secret-key
+      - AWS_REGION=us-east-1
+    volumes:
+      - seaweedfs_data:/data
+    ports:
+      - "127.0.0.1:8333:8333"
+    networks:
+      - ai-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/status || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  ocr:
+    build:
+      context: .
+      dockerfile: docker/ocr/Dockerfile
+    container_name: ai-ocr
+    restart: unless-stopped
+    environment:
+      - PADDLEOCR_VL_MODEL=PaddlePaddle/PaddleOCR-VL-1.6
+      - PADDLEOCR_VL_PIPELINE_VERSION=v1.6
+      - OCR_MAX_UPLOAD_MB=50
+    volumes:
+      - ocr_models:/root/.paddlex
+    ports:
+      - "127.0.0.1:8100:8100"
+    networks:
+      - ai-network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8100/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
   api:
     build:
       context: .
@@ -118,6 +163,8 @@ services:
       - OLLAMA_BASE_URL=http://ollama:11434
       - COMFYUI_HOST=comfyui
       - COMFYUI_PORT=8188
+      - S3_ENDPOINT_URL=http://seaweedfs-s3:8333
+      - OCR_SERVICE_URL=http://ocr:8100
       - APP_ENV=production
     depends_on:
       postgres:
@@ -125,6 +172,10 @@ services:
       ollama:
         condition: service_healthy
       comfyui:
+        condition: service_healthy
+      seaweedfs-s3:
+        condition: service_healthy
+      ocr:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
@@ -153,3 +204,7 @@ volumes:
     name: ai-comfyui-user
   ltxvideo_output:
     name: ai-ltxvideo-output
+  seaweedfs_data:
+    name: ai-seaweedfs-data
+  ocr_models:
+    name: ai-ocr-models

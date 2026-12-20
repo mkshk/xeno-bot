@@ -19,7 +19,7 @@ pydantic-core==2.50.5
 pydantic-settings==2.16.4
 
 # Configuration
-python-dotenv==1.0.0
+python-dotenv==1.2.4
 pyyaml==6.0.5
 
 # LangGraph and LangChain
