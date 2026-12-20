@@ -45,18 +45,17 @@ services:
 
   comfyui:
     build:
-      context: ./ComfyUI
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: docker/comfyui/Dockerfile
     container_name: ai-comfyui
     runtime: nvidia
     restart: unless-stopped
     volumes:
       - comfyui_models:/app/ComfyUI/models
-      - comfyui_output:/app/ComfyUI/output
-      - comfyui_input:/app/ComfyUI/input
+      - comfyui_output:/data/output
+      - comfyui_input:/data/input
+      - comfyui_temp:/data/temp
       - comfyui_user:/app/ComfyUI/user
-      - ./ComfyUI/models:/app/ComfyUI/models
-      - ./generated:/app/ComfyUI/output
     ports:
       - "127.0.0.1:8188:8188"
     networks:
@@ -71,26 +70,6 @@ services:
       retries: 5
       start_period: 60s
 
-  ltxvideo:
-    build:
-      context: ./LTX-Video
-      dockerfile: Dockerfile
-    container_name: ai-ltxvideo
-    runtime: nvidia
-    restart: unless-stopped
-    volumes:
-      - ltxvideo_output:/app/LTX-Video/output
-      - ./generated:/app/LTX-Video/output
-    networks:
-      - ai-network
-    healthcheck:
-      test: ["CMD-SHELL", "exit 0"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-    profiles:
-      - ltxvideo
 
   seaweedfs-s3:
     image: chrislusf/seaweedfs:3.80
@@ -147,7 +126,6 @@ services:
     volumes:
       - ./app:/app/app
       - ./config:/app/config
-      - ./generated:/app/generated
       - ./migrations:/app/migrations
       - ./alembic.ini:/app/alembic.ini
     ports:
@@ -155,14 +133,10 @@ services:
     networks:
       - ai-network
     environment:
-      - POSTGRES_HOST=postgres
-      - POSTGRES_PORT=5432
-      - POSTGRES_DB=ai_server
-      - POSTGRES_USER=ai_admin
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-7954fecce4024a0513417871042c07d65689454c69ac7c9ceb017fae863470f3}
+      - DATABASE_URL=postgresql+asyncpg://ai_admin:${POSTGRES_PASSWORD:-7954fecce4024a0513417871042c07d65689454c69ac7c9ceb017fae863470f3}@postgres:5432/ai_server
+      - JWT_SECRET=${JWT_SECRET:-change-me-in-env}
       - OLLAMA_BASE_URL=http://ollama:11434
-      - COMFYUI_HOST=comfyui
-      - COMFYUI_PORT=8188
+      - COMFYUI_BASE_URL=http://comfyui:8188
       - S3_ENDPOINT_URL=http://seaweedfs-s3:8333
       - OCR_SERVICE_URL=http://ocr:8100
       - APP_ENV=production
@@ -200,10 +174,10 @@ volumes:
     name: ai-comfyui-output
   comfyui_input:
     name: ai-comfyui-input
+  comfyui_temp:
+    name: ai-comfyui-temp
   comfyui_user:
     name: ai-comfyui-user
-  ltxvideo_output:
-    name: ai-ltxvideo-output
   seaweedfs_data:
     name: ai-seaweedfs-data
   ocr_models:

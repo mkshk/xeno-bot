@@ -17,14 +17,14 @@ A fully local, self-hosted AI platform for chat, vision, image generation, video
 docker-compose logs -f
 ```
 
-The API container runs `alembic upgrade head` before starting (`docker/api-entrypoint.sh`), so the database schema is created automatically. The first start also builds the ComfyUI, OCR and API images and downloads the PaddleOCR-VL-1.6 models into the `ocr_models` volume; expect the OCR service to take a while to become healthy.
+The API container runs `alembic upgrade head` before starting (`docker/api-entrypoint.sh`), so the database schema is created automatically. The first start also builds the ComfyUI, OCR and API images and downloads the PaddleOCR-VL-1.6 models into the `ocr_models` volume; expect the OCR service to take a while to become healthy. The ComfyUI image clones upstream ComfyUI at the tag pinned in `docker/comfyui/Dockerfile` (currently `v0.49.0`) — no ComfyUI or LTX-Video source is vendored in this repository.
 
-`start.sh` copies `.env.example` to `.env` if it does not exist. Set `POSTGRES_PASSWORD` there (and any other overrides) before first start.
+`start.sh` copies `.env.example` to `.env` if it does not exist. Set `POSTGRES_PASSWORD` and `JWT_SECRET` there (and any other overrides) before first start. Compose composes `DATABASE_URL` from `POSTGRES_PASSWORD`.
 
-The `ltxvideo` service is behind the `ltxvideo` Compose profile and is not started by default. Enable it with:
+To pull every Ollama model listed in `config/models.yaml`:
 
 ```bash
-docker-compose --profile ltxvideo up -d
+docker compose -f docker-compose.ollama.yml run --rm ollama-init
 ```
 
 ### Local Development (WSL)
@@ -50,9 +50,9 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 │ - RAG chunks │ - embeddings │ - Wan / LTX  │ - LangGraph     │
 │              │              │   video      │ - GPU scheduler │
 ├──────────────┼──────────────┼──────────────┴─────────────────┤
-│ SeaweedFS S3 │ OCR service  │ Optional: LTX-Video (profile)  │
-│ :8333        │ :8100        │ no port exposed                │
-│ - file store │ - PaddleOCR- │                                │
+│ SeaweedFS S3 │ OCR service  │ Named volumes: comfyui_models, │
+│ :8333        │ :8100        │ ocr_models, seaweedfs_data,    │
+│ - file store │ - PaddleOCR- │ ai-ollama-data                 │
 │   (xeno-files)│   VL-1.6    │                                │
 └──────────────┴──────────────┴────────────────────────────────┘
 ```
@@ -65,8 +65,7 @@ All services communicate over the `ai-network` bridge network; host ports are bo
 |---------|------|-------------|
 | PostgreSQL | 5432 | `pgvector/pgvector:pg16`; users, conversations, memories, documents, chunks, jobs and GPU lock state |
 | Ollama | 11434 | Chat LLMs, vision models and embeddings |
-| ComfyUI | 8188 | Image and video generation via workflow JSON in `config/workflows/` |
-| LTX-Video | — | Optional (`--profile ltxvideo`) local LTX-Video service |
+| ComfyUI | 8188 | Image and video generation via workflow JSON in `config/workflows/`; built from `docker/comfyui/Dockerfile` (upstream ComfyUI `v0.49.0`) |
 | SeaweedFS S3 | 8333 | Local S3-compatible object storage (`xeno-files` bucket) for uploads and generated outputs |
 | OCR | 8100 | PaddleOCR-VL-1.6 document parsing service (`/health`, `/parse`), built from `docker/ocr/Dockerfile` |
 | FastAPI (API) | 8000 | Main API, auth, LangGraph agent, GPU scheduler, frontend and `/docs` |
@@ -131,20 +130,22 @@ Models are configured in `config/models.yaml` (all <= 13B, quantised or offloade
 - **Image** (ComfyUI): `sd15` (default, t2i + i2i), `epicrealism`, `sdxl-turbo`
 - **Video** (ComfyUI): `wan22-ti2v-5b` (default, t2v + i2v), `wan21-t2v-1.3b`, `ltx-video-2b` (t2v + i2v)
 
-ComfyUI workflow JSON files live in `config/workflows/`, and expected model file names in `config/comfyui_models.yaml`.
+ComfyUI workflow JSON files live in `config/workflows/`, and expected model file names in `config/comfyui_models.yaml`. LTX-Video runs as a ComfyUI checkpoint in the video workflows (`ltx_t2v`, `ltx_i2v`); it is not a separate service.
 
 ## Database Schema
 
-- `users` - Accounts and password hashes
-- `conversations` - Conversation metadata per user
-- `messages` - Chat messages and metadata
-- `memories` - Long-term user memories/preferences with embeddings
-- `documents` - Uploaded documents (stored in SeaweedFS) and ingest status
-- `document_chunks` - Chunked document text with 1024-dim embeddings for RAG
-- `generation_jobs` - Image/video job tracking, status and output keys
-- `gpu_lock` - Single-holder GPU lock with lease/expiry
-- `execution_logs` - Model/task performance logging
-- `agent_runs` - Agent run state, approvals and traces
+All tables live in the `app` schema of the `ai_server` database and are created by the Alembic migration in `migrations/versions/` (`alembic upgrade head`, revision `3f6b2c9d41a7`).
+
+- `app.users` - Accounts and password hashes
+- `app.conversations` - Conversation metadata per user
+- `app.messages` - Chat messages and metadata
+- `app.memories` - Long-term user memories/preferences with embeddings
+- `app.documents` - Uploaded documents (stored in SeaweedFS) and ingest status
+- `app.document_chunks` - Chunked document text with 1024-dim embeddings for RAG
+- `app.generation_jobs` - Image/video job tracking, status and output keys
+- `app.gpu_lock` - Single-holder GPU lock with lease/expiry
+- `app.execution_logs` - Model/task performance logging
+- `app.agent_runs` - Agent run state, approvals and traces
 
 ## Resource Management
 
@@ -171,15 +172,14 @@ xeno-bot/
 │   └── workflows/       # ComfyUI workflow JSON
 ├── docker/
 │   ├── api-entrypoint.sh
-│   ├── comfyui/
+│   ├── comfyui/         # Headless ComfyUI image (clones upstream ComfyUI at pinned tag)
 │   └── ocr/             # PaddleOCR-VL service image
 ├── frontend/            # Bundled web UI (vanilla JS)
 ├── services/ocr/        # PaddleOCR-VL FastAPI service
 ├── migrations/          # Alembic migrations
 ├── tests/               # Pytest suite
-├── ComfyUI/             # Vendored ComfyUI (built into image)
-├── LTX-Video/           # Vendored LTX-Video (optional image)
-├── docker-compose.yml   # Docker orchestration
+├── docker-compose.yml   # Main stack orchestration
+├── docker-compose.ollama.yml  # One-shot Ollama model pull helper
 ├── Dockerfile           # API container
 ├── start.sh             # Start script
 └── stop.sh              # Stop script
@@ -204,12 +204,6 @@ xeno-bot/
 1. Implement the tool in `app/agents/tools.py`
 2. Register it in `app/agents/graph.py` and update prompts in `app/prompts/`
 3. Add API endpoint if needed
-
-## Documentation
-
-- [PROJECT_AUDIT.md](PROJECT_AUDIT.md) - Initial project audit
-- [IMPLEMENTATION_SUMMARY.md](IMPLEMENTATION_SUMMARY.md) - Implementation details
-- [DOCKER_SETUP.md](DOCKER_SETUP.md) - Docker Compose setup guide
 
 ## Hardware Requirements
 

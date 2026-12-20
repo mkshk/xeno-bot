@@ -3,7 +3,7 @@
 # Chat / vision / embeddings are served by Ollama.
 # Image and video diffusion models are served by the headless ComfyUI service.
 # Every model here is <= 13B parameters and quantised / offloaded for 8 GB.
-# Model file names must match config/comfyui_models.yaml (downloaded by docker/comfyui/download_models.sh).
+# Model file names must match config/comfyui_models.yaml (downloaded by docker/comfyui/download_models.py).
 
 models:
   # ---------- Chat (text -> text) ----------
