@@ -1,3 +1,3 @@
-from app.models.registry import ModelBackend, ModelCapability, ModelConfig, ModelRegistry, registry
+from app.models.registry import ModelRegistry, ModelSpec, get_registry
 
-__all__ = ["ModelBackend", "ModelCapability", "ModelConfig", "ModelRegistry", "registry"]
+__all__ = ["ModelRegistry", "ModelSpec", "get_registry"]

@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Xeno - local AI workspace</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <section id="auth-view" class="auth-view">
+    <div class="auth-card">
+      <div class="brand">
+        <div class="brand-mark">X</div>
+        <div>
+          <h1>Xeno</h1>
+          <p>Your private AI workspace, running on your own GPU.</p>
+        </div>
+      </div>
+      <div class="auth-tabs">
+        <button class="tab active" data-auth-tab="login">Sign in</button>
+        <button class="tab" data-auth-tab="register">Create account</button>
+      </div>
+      <form id="auth-form">
+        <label class="field">
+          <span>Email</span>
+          <input id="auth-email" type="email" autocomplete="email" required placeholder="you@example.com" />
+        </label>
+        <label class="field" id="name-field" hidden>
+          <span>Display name</span>
+          <input id="auth-name" type="text" autocomplete="name" placeholder="Your name" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input id="auth-password" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters" />
+        </label>
+        <p id="auth-error" class="error" hidden></p>
+        <button class="primary wide" type="submit" id="auth-submit">Sign in</button>
+      </form>
+    </div>
+  </section>
+
+  <div id="app-view" class="app-view" hidden>
+    <header class="topbar">
+      <button class="icon-btn" id="menu-toggle" aria-label="Toggle sidebar">&#9776;</button>
+      <div class="topbar-title" id="view-title">Chat</div>
+      <div class="topbar-right">
+        <select id="model-select" class="model-select" aria-label="Model"></select>
+        <div id="gpu-pill" class="gpu-pill idle" title="GPU status">GPU idle</div>
+        <button class="ghost" id="logout-btn">Sign out</button>
+      </div>
+    </header>
+
+    <div id="gpu-banner" class="gpu-banner" hidden>
+      <span class="spinner"></span>
+      <span id="gpu-banner-text">GPU is busy</span>
+    </div>
+
+    <div class="layout">
+      <aside class="sidebar" id="sidebar">
+        <button class="primary wide" id="new-chat-btn">+ New chat</button>
+        <nav class="nav" id="nav">
+          <button class="nav-item active" data-view="chat">Chat</button>
+          <button class="nav-item" data-view="images">Images</button>
+          <button class="nav-item" data-view="videos">Videos</button>
+          <button class="nav-item" data-view="documents">Documents</button>
+          <button class="nav-item" data-view="memory">Memory</button>
+          <button class="nav-item" data-view="system">System</button>
+        </nav>
+        <div class="sidebar-section">
+          <div class="sidebar-heading">Conversations</div>
+          <div id="conversation-list" class="conversation-list"></div>
+        </div>
+        <div class="sidebar-foot">
+          <span id="user-email"></span>
+        </div>
+      </aside>
+
+      <main class="main">
+        <!-- CHAT -->
+        <section class="view active" id="view-chat">
+          <div id="messages" class="messages">
+            <div class="empty-state" id="chat-empty">
+              <h2>Ask Xeno anything</h2>
+              <p>Chat with local models, generate images and videos, or search your documents. Everything stays on this machine.</p>
+            </div>
+          </div>
+          <div class="composer-wrap">
+            <div id="attach-preview" class="attach-preview" hidden>
+              <img id="attach-img" alt="Attached image" />
+              <button class="chip-x" id="attach-clear" aria-label="Remove attachment">&times;</button>
+              <span id="attach-name"></span>
+            </div>
+            <div class="composer">
+              <input type="file" id="chat-file" accept="image/*" hidden />
+              <button class="icon-btn" id="chat-attach-btn" title="Attach an image">+</button>
+              <textarea id="chat-input" rows="1" placeholder="Message Xeno..."></textarea>
+              <button class="primary" id="chat-send">Send</button>
+            </div>
+            <div class="composer-options">
+              <label class="toggle"><input type="checkbox" id="agent-toggle" /> Agent mode (tools)</label>
+              <label class="toggle"><input type="checkbox" id="rag-toggle" checked /> Use documents</label>
+              <span class="hint">Enter to send, Shift+Enter for a new line</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- IMAGES -->
+        <section class="view" id="view-images">
+          <div class="panel-grid">
+            <div class="panel">
+              <h2>Text / image to image</h2>
+              <label class="field"><span>Prompt</span><textarea id="image-prompt" rows="3" placeholder="A lighthouse on a cliff at sunset"></textarea></label>
+              <div class="row">
+                <label class="field"><span>Model</span><select id="image-model"></select></label>
+                <label class="field"><span>Width</span><input id="image-width" type="number" value="512" min="256" max="1024" step="8" /></label>
+                <label class="field"><span>Height</span><input id="image-height" type="number" value="512" min="256" max="1024" step="8" /></label>
+              </div>
+              <div class="row">
+                <label class="field"><span>Steps</span><input id="image-steps" type="number" value="25" min="1" max="60" /></label>
+                <label class="field"><span>Seed (-1 random)</span><input id="image-seed" type="number" value="-1" /></label>
+                <label class="field"><span>Source image (img2img)</span><input id="image-file" type="file" accept="image/*" /></label>
+              </div>
+              <p id="image-error" class="error" hidden></p>
+              <button class="primary" id="image-generate">Generate image</button>
+            </div>
+            <div class="panel">
+              <h2>Result</h2>
+              <div id="image-result" class="media-result"><p class="muted">Your generated image will appear here.</p></div>
+            </div>
+          </div>
+          <div class="section">
+            <h2>Recent images</h2>
+            <div id="image-gallery" class="gallery"></div>
+          </div>
+        </section>
+
+        <!-- VIDEOS -->
+        <section class="view" id="view-videos">
+          <div class="panel-grid">
+            <div class="panel">
+              <h2>Text / image to video</h2>
+              <label class="field"><span>Prompt</span><textarea id="video-prompt" rows="3" placeholder="Drone shot over a snowy forest"></textarea></label>
+              <div class="row">
+                <label class="field"><span>Model</span><select id="video-model"></select></label>
+                <label class="field"><span>Frames</span><input id="video-length" type="number" value="49" min="9" max="161" /></label>
+                <label class="field"><span>FPS</span><input id="video-fps" type="number" value="16" min="8" max="30" /></label>
+              </div>
+              <div class="row">
+                <label class="field"><span>Width</span><input id="video-width" type="number" value="704" min="256" max="1280" step="16" /></label>
+                <label class="field"><span>Height</span><input id="video-height" type="number" value="480" min="256" max="1280" step="16" /></label>
+                <label class="field"><span>Source image (i2v)</span><input id="video-file" type="file" accept="image/*" /></label>
+              </div>
+              <p class="hint">Video generation locks the GPU until it finishes (often several minutes on an 8 GB card).</p>
+              <p id="video-error" class="error" hidden></p>
+              <button class="primary" id="video-generate">Generate video</button>
+            </div>
+            <div class="panel">
+              <h2>Result</h2>
+              <div id="video-result" class="media-result"><p class="muted">Your generated video will appear here.</p></div>
+            </div>
+          </div>
+          <div class="section">
+            <h2>Recent videos</h2>
+            <div id="video-gallery" class="gallery"></div>
+          </div>
+        </section>
+
+        <!-- DOCUMENTS -->
+        <section class="view" id="view-documents">
+          <div class="panel-grid">
+            <div class="panel">
+              <h2>Upload a document</h2>
+              <p class="muted">PDFs and images are parsed with PaddleOCR-VL, then chunked and embedded for retrieval.</p>
+              <label class="field"><span>File</span><input id="doc-file" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.txt,.md,.csv,.json" /></label>
+              <label class="field"><span>Title (optional)</span><input id="doc-title" type="text" placeholder="Handbook" /></label>
+              <p id="doc-error" class="error" hidden></p>
+              <button class="primary" id="doc-upload-btn">Upload and index</button>
+            </div>
+            <div class="panel">
+              <h2>Search documents</h2>
+              <div class="row">
+                <label class="field grow"><span>Query</span><input id="doc-search-query" type="text" placeholder="What is our refund policy?" /></label>
+                <button class="primary" id="doc-search-btn">Search</button>
+              </div>
+              <div id="doc-search-results" class="search-results"></div>
+            </div>
+          </div>
+          <div class="section">
+            <h2>Your documents</h2>
+            <div id="doc-list" class="list"></div>
+          </div>
+        </section>
+
+        <!-- MEMORY -->
+        <section class="view" id="view-memory">
+          <div class="panel-grid">
+            <div class="panel">
+              <h2>Add a long-term memory</h2>
+              <label class="field"><span>Content</span><textarea id="memory-content" rows="3" placeholder="I prefer concise answers with code examples."></textarea></label>
+              <div class="row">
+                <label class="field"><span>Kind</span>
+                  <select id="memory-kind"><option value="preference">preference</option><option value="fact">fact</option></select>
+                </label>
+                <button class="primary" id="memory-add-btn">Save memory</button>
+              </div>
+              <p id="memory-error" class="error" hidden></p>
+            </div>
+            <div class="panel">
+              <h2>Search memory</h2>
+              <div class="row">
+                <label class="field grow"><span>Query</span><input id="memory-search-query" type="text" placeholder="How do I like answers?" /></label>
+                <button class="primary" id="memory-search-btn">Search</button>
+              </div>
+              <div id="memory-search-results" class="search-results"></div>
+            </div>
+          </div>
+          <div class="section">
+            <h2>Saved memories</h2>
+            <div id="memory-list" class="list"></div>
+          </div>
+        </section>
+
+        <!-- SYSTEM -->
+        <section class="view" id="view-system">
+          <div class="panel">
+            <div class="row between">
+              <h2>System status</h2>
+              <button class="ghost" id="system-refresh">Refresh</button>
+            </div>
+            <div id="service-status" class="status-grid"></div>
+            <h3>GPU lock and performance</h3>
+            <div id="gpu-details" class="gpu-details"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

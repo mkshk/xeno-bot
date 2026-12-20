@@ -1,40 +1,83 @@
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.agent import router as agent_router
+from app.api.auth import router as auth_router
 from app.api.chat import router as chat_router
-from app.api.embeddings import router as embeddings_router
-from app.api.images import router as images_router
+from app.api.documents import router as documents_router
+from app.api.files import router as files_router
+from app.api.generation_routes import images_router, jobs_router, videos_router
+from app.api.memories import router as memories_router
 from app.api.models import router as models_router
-from app.api.resources import router as resources_router
-from app.api.videos import router as videos_router
-from app.api.vision import router as vision_router
+from app.api.system import router as system_router
 from app.core.config import settings
+from app.core.runtime import Runtime, get_runtime
+from app.db.connection import async_session_maker, ensure_gpu_lock_row, init_db
 
-app = FastAPI(
-    title=settings.app_name,
-    version="0.1.0",
-)
-
-app.include_router(chat_router, prefix="/api")
-app.include_router(vision_router, prefix="/api")
-app.include_router(embeddings_router, prefix="/api")
-app.include_router(images_router, prefix="/api")
-app.include_router(videos_router, prefix="/api")
-app.include_router(models_router, prefix="/api")
-app.include_router(resources_router, prefix="/api")
-app.include_router(agent_router, prefix="/api")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("xeno")
 
 
-@app.get("/")
-async def root():
-    return {
-        "name": settings.app_name,
-        "status": "online",
-    }
+def create_app(runtime: Runtime | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        active_runtime = runtime or get_runtime()
+        app.state.runtime = active_runtime
+        if settings.app_env == "development" or settings.is_sqlite:
+            await init_db()
+        async with async_session_maker() as session:
+            await ensure_gpu_lock_row(session)
+        await active_runtime.scheduler.reap_expired()
+        try:
+            await active_runtime.storage.ensure_bucket()
+        except Exception as exc:  # noqa: BLE001 - storage may come up slightly later
+            logger.warning("Storage bucket check failed at startup: %s", exc)
+        yield
+        await active_runtime.shutdown()
+
+    app = FastAPI(title="Xeno", version="2.0.0", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    for router in (
+        auth_router,
+        models_router,
+        chat_router,
+        agent_router,
+        images_router,
+        videos_router,
+        jobs_router,
+        documents_router,
+        memories_router,
+        files_router,
+        system_router,
+    ):
+        app.include_router(router)
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "app": settings.app_name}
+
+    frontend_dir = Path(settings.frontend_dir)
+    if (frontend_dir / "index.html").exists():
+        app.mount("/static", StaticFiles(directory=str(frontend_dir)), name="static")
+
+        @app.get("/")
+        async def index() -> FileResponse:
+            return FileResponse(frontend_dir / "index.html")
+
+    return app
 
 
-@app.get("/health")
-async def health():
-    return {
-        "status": "healthy",
-    }
+app = create_app()

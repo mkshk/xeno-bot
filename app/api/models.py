@@ -1,46 +1,28 @@
-from fastapi import APIRouter
+from typing import Any
 
-from app.models import ModelCapability, registry
+from fastapi import APIRouter, Depends
 
-router = APIRouter()
+from app.api.deps import CurrentUser
+from app.core.runtime import Runtime, get_runtime
 
-
-@router.get("/models")
-async def list_models():
-    models = registry.list_models()
-    return {
-        "models": [
-            {
-                "id": m.id,
-                "display_name": m.display_name,
-                "capability": m.capability.value,
-                "backend": m.backend.value,
-                "available": m.available,
-                "vram_requirement_mb": m.vram_requirement_mb,
-                "ram_requirement_mb": m.ram_requirement_mb,
-            }
-            for m in models
-        ]
-    }
+router = APIRouter(prefix="/api/models", tags=["models"])
 
 
-@router.get("/models/{model_id}")
-async def get_model(model_id: str):
-    model = registry.get_model(model_id)
-    if not model:
-        return {"error": "Model not found"}, 404
-
-    return {
-        "id": model.id,
-        "display_name": model.display_name,
-        "capability": model.capability.value,
-        "backend": model.backend.value,
-        "model_type": model.model_type,
-        "precision": model.precision,
-        "device": model.device,
-        "vram_requirement_mb": model.vram_requirement_mb,
-        "ram_requirement_mb": model.ram_requirement_mb,
-        "parameters": model.parameters,
-        "available": model.available,
-        "note": model.note,
-    }
+@router.get("")
+async def list_models(user: CurrentUser, runtime: Runtime = Depends(get_runtime)) -> dict[str, Any]:
+    ollama_ok = await runtime.ollama.health()
+    installed: set[str] = set()
+    if ollama_ok:
+        installed = runtime.ollama.installed_names(await runtime.ollama.list_models())
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    defaults: dict[str, str] = {}
+    for spec in runtime.registry.list():
+        entry = spec.model_dump()
+        if spec.backend == "ollama":
+            entry["installed"] = None if not installed else ((spec.model or spec.id) in installed)
+        else:
+            entry["installed"] = None
+        grouped.setdefault(spec.capability, []).append(entry)
+        if spec.default:
+            defaults[spec.capability] = spec.id
+    return {"models": grouped, "defaults": defaults, "ollama_online": ollama_ok}

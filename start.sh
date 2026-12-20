@@ -33,7 +33,7 @@ if ! docker network inspect ai-network > /dev/null 2>&1; then
 fi
 
 # Start the main stack
-echo "Starting main services (PostgreSQL, Ollama, API)..."
+echo "Starting services (PostgreSQL, Ollama, ComfyUI, SeaweedFS, OCR, API)..."
 docker-compose up -d
 
 # Wait for services to be healthy
@@ -51,8 +51,13 @@ echo "Services:"
 echo "  - PostgreSQL:      127.0.0.1:5432"
 echo "  - Ollama:          127.0.0.1:11434"
 echo "  - ComfyUI:         127.0.0.1:8188"
+echo "  - SeaweedFS S3:    127.0.0.1:8333"
+echo "  - OCR:             127.0.0.1:8100"
 echo "  - FastAPI:         127.0.0.1:8000"
+echo "  - Web UI:          http://127.0.0.1:8000"
 echo "  - API Docs:        http://127.0.0.1:8000/docs"
+echo ""
+echo "Optional: LTX-Video (profile, no port) - docker-compose --profile ltxvideo up -d"
 echo ""
 echo "Commands:"
 echo "  - View logs:       docker-compose logs -f"

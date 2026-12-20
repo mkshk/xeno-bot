@@ -1,0 +1,31 @@
+# Model files pulled into the ComfyUI models volume by docker/comfyui/download_models.sh.
+# `target` is relative to ComfyUI/models/. Filenames must match config/models.yaml.
+# Hugging Face repos are public; set HF_TOKEN if a repo rate-limits anonymous downloads.
+models:
+  - target: checkpoints/v1-5-pruned-emaonly-fp16.safetensors
+    url: https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/resolve/main/v1-5-pruned-emaonly-fp16.safetensors
+    size_mb: 2133
+  - target: checkpoints/epiCRealism.safetensors
+    url: https://huggingface.co/emilianJR/epiCRealism/resolve/main/epiCRealism.safetensors
+    size_mb: 2133
+  - target: checkpoints/sd_xl_turbo_1.0_fp16.safetensors
+    url: https://huggingface.co/stabilityai/sdxl-turbo/resolve/main/sd_xl_turbo_1.0_fp16.safetensors
+    size_mb: 6938
+  - target: checkpoints/ltx-video-2b-v0.9.5.safetensors
+    url: https://huggingface.co/Lightricks/LTX-Video/resolve/main/ltx-video-2b-v0.9.5.safetensors
+    size_mb: 9200
+  - target: diffusion_models/wan2.2_ti2v_5B_fp16.safetensors
+    url: https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors
+    size_mb: 10000
+  - target: diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors
+    url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors
+    size_mb: 2841
+  - target: text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
+    url: https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors
+    size_mb: 6736
+  - target: vae/wan2.2_vae.safetensors
+    url: https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/vae/wan2.2_vae.safetensors
+    size_mb: 1409
+  - target: vae/wan_2.1_vae.safetensors
+    url: https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/vae/wan_2.1_vae.safetensors
+    size_mb: 254
