@@ -189,6 +189,36 @@ function updateModelSelect() {
   });
   if (current && list.some((m) => m.id === current)) select.value = current;
   else if (state.defaults[state.attach ? "vision" : "chat"]) select.value = state.defaults[state.attach ? "vision" : "chat"];
+  updateThinkToggle();
+}
+
+/* Thinking: "optional" models get a user toggle (off = fast replies),
+   "always" models (e.g. DeepSeek-R1) always reason, "none" hides it. */
+function selectedModelSpec() {
+  const list = state.attach ? (state.models.vision || []) : (state.models.chat || []);
+  return list.find((m) => m.id === $("model-select").value) || null;
+}
+
+function updateThinkToggle() {
+  const spec = selectedModelSpec();
+  const mode = (spec && spec.thinking) || "none";
+  const label = $("think-label");
+  const box = $("think-toggle");
+  label.hidden = mode === "none" || Boolean(state.attach);
+  box.disabled = mode === "always";
+  if (mode === "always") box.checked = true;
+  else if (box.disabled === false && box.dataset.userSet !== "1") box.checked = false;
+  $("think-text").textContent = mode === "always" ? "Thinks (always)" : "Think";
+}
+$("model-select").addEventListener("change", updateThinkToggle);
+$("think-toggle").addEventListener("change", (e) => { e.target.dataset.userSet = "1"; });
+
+function thinkingNode(text, summaryText, open) {
+  const details = el("details", "thinking");
+  details.open = open;
+  details.appendChild(el("summary", null, summaryText));
+  details.appendChild(el("div", "thinking-text", text));
+  return details;
 }
 
 function updateGalleryDefaults(kind) {
@@ -332,7 +362,8 @@ function renderMessage(m) {
     setMediaSrc(img, `/api/files/${meta.image_key}`); img.alt = "Attachment";
     bubble.appendChild(img);
   }
-  const content = el("div", null, m.content || "");
+  if (meta.thinking) bubble.appendChild(thinkingNode(meta.thinking, "Thought process", false));
+  const content = el("div", "msg-content", m.content || "");
   bubble.appendChild(content);
   (meta.artifacts || []).forEach((art) => bubble.appendChild(artifactNode(art)));
   if (meta.citations && meta.citations.length) {
@@ -503,7 +534,17 @@ async function sendStreaming(text, modelId, attach) {
   const assistant = { role: "assistant", content: "", model_id: modelId || "", meta: {} };
   appendLocalMessage(assistant);
   const bubble = $("messages").lastChild.querySelector(".bubble");
-  const contentNode = bubble.querySelector("div:nth-child(2)");
+  const contentNode = bubble.querySelector(".msg-content");
+  let thinkingEl = null;
+  let thinkingStarted = 0;
+  const finishThinking = () => {
+    if (thinkingEl && thinkingStarted) {
+      const secs = Math.max(1, Math.round((Date.now() - thinkingStarted) / 1000));
+      thinkingEl.querySelector("summary").textContent = `Thought for ${secs}s`;
+      thinkingEl.open = false;
+      thinkingStarted = 0;
+    }
+  };
   try {
     const res = await fetch("/api/chat/stream", {
       method: "POST",
@@ -514,6 +555,7 @@ async function sendStreaming(text, modelId, attach) {
         model_id: modelId,
         use_documents: $("rag-toggle").checked,
         image_key: attach ? attach.key : null,
+        think: !$("think-label").hidden && $("think-toggle").checked,
       }),
     });
     if (res.status === 423) {
@@ -541,7 +583,17 @@ async function sendStreaming(text, modelId, attach) {
         if (event.type === "meta") {
           assistant.meta.citations = event.citations || [];
           if (event.conversation_id) state.conversationId = event.conversation_id;
+        } else if (event.type === "thinking") {
+          if (!thinkingEl) {
+            thinkingStarted = Date.now();
+            thinkingEl = thinkingNode("", "Thinking…", true);
+            bubble.insertBefore(thinkingEl, contentNode);
+          }
+          assistant.meta.thinking = (assistant.meta.thinking || "") + (event.content || "");
+          thinkingEl.querySelector(".thinking-text").textContent = assistant.meta.thinking;
+          $("messages").scrollTop = $("messages").scrollHeight;
         } else if (event.type === "token") {
+          if (event.content) finishThinking();
           assistant.content += event.content || "";
           contentNode.textContent = assistant.content;
           $("messages").scrollTop = $("messages").scrollHeight;

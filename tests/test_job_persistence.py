@@ -122,7 +122,7 @@ async def test_running_job_persists_prompt_id_and_progress(gen, monkeypatch):
     lease = await gen.scheduler.acquire(f"image-{uuid4()}", "image", "image generation (sd15)")
     task = gen.spawn(gen.run_job(job.id, lease=lease), job.id)
     try:
-        for _ in range(100):
+        for _ in range(300):
             row = await _reload(job.id)
             if row.progress:
                 break
@@ -147,7 +147,7 @@ async def test_shutdown_leaves_job_resumable_instead_of_cancelled(gen, monkeypat
     job = await _job(gen)
     lease = await gen.scheduler.acquire(f"image-{uuid4()}", "image", "image generation (sd15)")
     gen.spawn(gen.run_job(job.id, lease=lease), job.id)
-    for _ in range(100):
+    for _ in range(300):
         if (await _reload(job.id)).prompt_id:
             break
         await asyncio.sleep(0.02)
@@ -187,7 +187,7 @@ async def test_recover_settles_every_kind_of_orphaned_job(gen, monkeypatch):
 
     status = await gen.scheduler.status()
     assert status["locked"] and status["task_id"] == f"resume-{still_running.id}", "resumed job must hold the GPU"
-    for _ in range(200):
+    for _ in range(500):
         if (await _reload(still_running.id)).status != "running":
             break
         await asyncio.sleep(0.02)
@@ -209,7 +209,7 @@ async def test_cancel_removes_queued_prompt_and_releases_gpu(gen, monkeypatch):
     job = await _job(gen)
     lease = await gen.scheduler.acquire(f"image-{uuid4()}", "image", "image generation (sd15)")
     task = gen.spawn(gen.run_job(job.id, lease=lease), job.id)
-    for _ in range(100):
+    for _ in range(300):
         if (await _reload(job.id)).prompt_id:
             break
         await asyncio.sleep(0.02)

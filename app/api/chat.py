@@ -75,6 +75,9 @@ class ChatRequest(BaseModel):
     use_documents: bool = True
     document_ids: Optional[list[UUID]] = None
     image_key: Optional[str] = None
+    # For hybrid reasoning models: show the model's thinking (slower). Ignored
+    # by models that cannot think; reasoning-only models always think.
+    think: Optional[bool] = None
 
 
 @router.get("/conversations")
@@ -260,6 +263,7 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                     meta_sent = True
 
                     final_text = ""
+                    thinking_text = ""
                     prompt_tokens = 0
                     completion_tokens = 0
                     used_model = model_label
@@ -284,8 +288,12 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                             model_id=model_label,
                             user_id=user.id,
                             conversation_id=conversation_id,
+                            think=body.think,
                         ):
-                            if event["type"] == "token":
+                            if event["type"] == "thinking":
+                                thinking_text += event["content"]
+                                yield _sse(event)
+                            elif event["type"] == "token":
                                 if event.get("content"):
                                     final_text += event["content"]
                                     yield _sse(event)
@@ -304,7 +312,11 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                         model_id=used_model,
                         prompt_tokens=prompt_tokens,
                         completion_tokens=completion_tokens,
-                        meta={"citations": citations, "memory_used": [m["content"] for m in memory_items]},
+                        meta={
+                            "citations": citations,
+                            "memory_used": [m["content"] for m in memory_items],
+                            **({"thinking": thinking_text[:20000]} if thinking_text else {}),
+                        },
                     )
                     gen_session.add(assistant)
                     conv_row = await gen_session.get(Conversation, conversation_id)

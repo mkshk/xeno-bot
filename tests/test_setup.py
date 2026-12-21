@@ -31,7 +31,7 @@ def test_ollama_models_are_unique_and_cover_registry():
     assert len(tags) == len(set(tags))
     # gemma3:4b backs both a chat and a vision entry but is pulled once.
     assert tags.count("gemma3:4b") == 1
-    assert {"qwen3:8b", "qwen2.5vl:7b", "qwen3-embedding:0.6b"} <= set(tags)
+    assert {"qwen3.5:9b-q4_K_M", "qwen3:8b-q4_K_M", "qwen3-vl:8b-instruct-q4_K_M", "qwen3-embedding:0.6b"} <= set(tags)
     assert all(spec.backend == "comfyui" for spec in registry.list() if spec.files)
     assert "umt5_xxl_fp8_e4m3fn_scaled.safetensors" in comfyui_files(registry)
 

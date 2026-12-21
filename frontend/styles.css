@@ -237,3 +237,8 @@ button.wide { width: 100%; }
 button.ghost.small { align-self: flex-start; padding: 5px 12px; font-size: 13px; }
 .gallery-placeholder { min-height: 120px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px; font-size: 13px; color: var(--muted); text-align: center; }
 .gallery-item.status-failed, .gallery-item.status-cancelled { opacity: 0.75; }
+
+/* Model reasoning ("thinking"), streamed live then collapsed. */
+details.thinking { margin: 4px 0 10px; border-left: 2px solid var(--border); padding-left: 10px; color: var(--muted); font-size: 13px; }
+details.thinking summary { cursor: pointer; user-select: none; }
+details.thinking .thinking-text { white-space: pre-wrap; margin-top: 6px; max-height: 320px; overflow: auto; }

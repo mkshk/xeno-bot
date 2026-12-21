@@ -10,7 +10,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import ExecutionLog
-from app.models.registry import ModelRegistry, ModelSpec, get_registry
+from app.models.registry import ModelRegistry, ModelSpec, get_registry, think_flag
 from app.services.ollama_client import ChatResult, OllamaClient, OllamaError
 
 logger = logging.getLogger(__name__)
@@ -68,7 +68,12 @@ class LLMService:
         kind: Optional[str] = None,
         max_tokens: int | None = None,
         log_prompt: str | None = None,
+        think: bool | None = None,
     ) -> LLMReply:
+        """Non-streaming call (agent steps, vision, structured output).
+
+        Hybrid models do not think here unless `think=True` is passed: it would
+        add latency to every agent step and can corrupt JSON-format replies."""
         chain = self.registry.resolve_chain(capability, model_id)
         errors: list[str] = []
         opts = dict(options or {})
@@ -80,7 +85,7 @@ class LLMService:
             prompt_text = log_prompt or json.dumps(messages[-1], ensure_ascii=False)[:4000]
             try:
                 result: ChatResult = await self.ollama.chat(
-                    model_name, messages, tools=tools, format=format, options=opts
+                    model_name, messages, tools=tools, format=format, options=opts, think=think_flag(spec, think)
                 )
             except OllamaError as exc:
                 errors.append(f"{spec.id}: {exc}")
@@ -129,7 +134,9 @@ class LLMService:
         conversation_id: Optional[UUID] = None,
         kind: str = "chat",
         max_tokens: int | None = None,
+        think: bool | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
+        """Yields {"type": "thinking"|"token", "content"} chunks, then "done"."""
         chain = self.registry.resolve_chain("chat", model_id)
         errors: list[str] = []
         opts = dict(options or {})
@@ -143,7 +150,10 @@ class LLMService:
             prompt_tokens = 0
             completion_tokens = 0
             try:
-                async for chunk in self.ollama.chat_stream(model_name, messages, options=opts):
+                async for chunk in self.ollama.chat_stream(model_name, messages, options=opts, think=think_flag(spec, think)):
+                    if chunk.get("thinking"):
+                        started_emitting = True
+                        yield {"type": "thinking", "content": chunk["thinking"], "model": spec.id}
                     content = chunk.get("content", "")
                     if content:
                         started_emitting = True

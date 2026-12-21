@@ -20,6 +20,7 @@ class OllamaError(RuntimeError):
 @dataclass
 class ChatResult:
     content: str = ""
+    thinking: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -77,6 +78,7 @@ class OllamaClient:
         options: dict[str, Any] | None = None,
         keep_alive: str | int | None = None,
         timeout: float | None = None,
+        think: bool | None = None,
     ) -> ChatResult:
         body: dict[str, Any] = {
             "model": model,
@@ -85,6 +87,8 @@ class OllamaClient:
             "options": options or {},
             "keep_alive": keep_alive if keep_alive is not None else settings.ollama_keep_alive,
         }
+        if think is not None:
+            body["think"] = think
         if tools:
             body["tools"] = tools
         if format:
@@ -94,6 +98,7 @@ class OllamaClient:
         message = data.get("message", {})
         return ChatResult(
             content=message.get("content", "") or "",
+            thinking=message.get("thinking", "") or "",
             tool_calls=message.get("tool_calls", []) or [],
             prompt_tokens=int(data.get("prompt_eval_count", 0) or 0),
             completion_tokens=int(data.get("eval_count", 0) or 0),
@@ -108,6 +113,7 @@ class OllamaClient:
         options: dict[str, Any] | None = None,
         keep_alive: str | int | None = None,
         timeout: float | None = None,
+        think: bool | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         body: dict[str, Any] = {
             "model": model,
@@ -116,6 +122,8 @@ class OllamaClient:
             "options": options or {},
             "keep_alive": keep_alive if keep_alive is not None else settings.ollama_keep_alive,
         }
+        if think is not None:
+            body["think"] = think
         async with self._client(timeout) as client:
             async with client.stream("POST", "/api/chat", json=body) as response:
                 if response.status_code >= 400:
@@ -129,6 +137,7 @@ class OllamaClient:
                     yield {
                         "type": "token",
                         "content": message.get("content", "") or "",
+                        "thinking": message.get("thinking", "") or "",
                         "done": bool(chunk.get("done")),
                         "prompt_tokens": int(chunk.get("prompt_eval_count", 0) or 0),
                         "completion_tokens": int(chunk.get("eval_count", 0) or 0),

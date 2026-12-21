@@ -157,8 +157,10 @@ All `/api/*` routes except `/api/auth/register` and `/api/auth/login` require a 
 
 Models are configured in `config/models.yaml` (all <= 13B, quantised or offloaded for 8 GB VRAM):
 
-- **Chat** (Ollama): `qwen3:8b` (default), `qwen3:4b`, `llama3.1:8b`, `gemma3:4b`, `qwen2.5-coder:7b`
-- **Vision** (Ollama): `qwen2.5vl:7b` (default), `qwen2.5vl:3b`, `gemma3:4b-vision`
+- **Chat** (Ollama): `qwen3.5:9b` (default, Q4_K_M), `qwen3.5:4b` (Q8_0), `qwen3:8b` (Q4_K_M), `deepseek-r1:8b` (Q4_K_M, always reasons), `gemma4:e4b` (Q4_K_M), `ministral-3:8b` (Q4_K_M, documents), `qwen2.5-coder:7b` (Q4_K_M, code), plus `qwen3:4b`, `llama3.1:8b`, `gemma3:4b`
+- **Vision** (Ollama): `qwen3-vl:8b` (default, Q4_K_M), `ministral-3:8b-vision`, `gemma4:e4b-vision`, `qwen2.5vl:7b`, `qwen2.5vl:3b`, `gemma3:4b-vision`
+
+Each entry's `model` is an explicit quantisation tag (e.g. `qwen3.5:9b-q4_K_M`), so a pull never silently changes precision. `thinking` marks reasoning models: `optional` (hybrid; the chat UI shows a **Think** toggle, off by default, and agent/JSON calls never think), `always` (e.g. DeepSeek-R1) or `none`. Reasoning is streamed as `thinking` SSE events, shown as a collapsible "Thought process" and stored in the message's `meta.thinking`.
 - **Embeddings** (Ollama, 1024-dim): `qwen3-embedding:0.6b` (default), `bge-m3`
 - **Image** (ComfyUI): `sd15` (default, t2i + i2i), `epicrealism`, `sdxl-turbo`
 - **Video** (ComfyUI): `wan22-ti2v-5b` (default, t2v + i2v), `wan21-t2v-1.3b`, `ltx-video-2b` (t2v + i2v)

@@ -1,6 +1,11 @@
 import os
 
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+import tempfile
+
+# A file-backed SQLite DB (not :memory:) so that a connection invalidated by a
+# cancelled task reconnects to the same tables.
+_TEST_DB_DIR = tempfile.mkdtemp(prefix="xeno-tests-")
+os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TEST_DB_DIR}/test.db"
 os.environ["APP_ENV"] = "test"
 os.environ["JWT_SECRET"] = "test-secret-key-that-is-long-enough-32bytes"
 
