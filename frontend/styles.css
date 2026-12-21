@@ -221,3 +221,6 @@ button.wide { width: 100%; }
   .panel-grid { grid-template-columns: 1fr; }
   .gpu-pill { max-width: 110px; }
 }
+
+/* Protected media that failed to load (see setMediaSrc in app.js). */
+.media-error { min-height: 120px; outline: 1px dashed rgba(248, 113, 113, 0.6); }

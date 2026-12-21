@@ -243,3 +243,13 @@ def test_comfyui_manifest_urls_resolve():
         except Exception as exc:  # noqa: BLE001
             dead.append(f"{entry['target']}: {exc}")
     assert not dead, "dead download URLs: " + "; ".join(dead)
+
+
+def test_frontend_never_points_media_tags_at_protected_urls():
+    # <img>/<video> cannot send the bearer token, so /api/files URLs assigned to
+    # .src always 401. They must go through setMediaSrc (fetch + blob URL).
+    js = (ROOT / "frontend" / "app.js").read_text()
+    for line in js.splitlines():
+        if re.search(r"\.src\s*=", line):
+            assert re.search(r"\.src\s*=\s*(objectUrl|previewUrl)\b", line), f"direct media src: {line.strip()}"
+    assert "function setMediaSrc" in js and "Authorization: `Bearer ${state.token}`" in js

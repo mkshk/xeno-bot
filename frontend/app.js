@@ -28,6 +28,36 @@ function toast(message, isError = false) {
   toast._timer = setTimeout(() => { t.hidden = true; }, 4000);
 }
 
+/* Media (<img>/<video>) cannot send the Authorization header, so protected
+   files are fetched with the token and shown through blob: URLs. One fetch per
+   file; the cache is dropped on logout. */
+const mediaCache = new Map();
+
+function setMediaSrc(node, url) {
+  const key = url.split("?")[0];
+  if (!mediaCache.has(key)) {
+    const pending = fetch(key, { headers: { Authorization: `Bearer ${state.token}` } })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => URL.createObjectURL(blob));
+    mediaCache.set(key, pending);
+  }
+  mediaCache.get(key)
+    .then((objectUrl) => { node.src = objectUrl; })
+    .catch((err) => {
+      mediaCache.delete(key);
+      node.classList.add("media-error");
+      node.title = `Could not load media (${err.message})`;
+    });
+}
+
+function clearMediaCache() {
+  mediaCache.forEach((p) => p.then((u) => URL.revokeObjectURL(u)).catch(() => {}));
+  mediaCache.clear();
+}
+
 async function api(path, options = {}) {
   const headers = Object.assign({}, options.headers || {});
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
@@ -92,6 +122,7 @@ function logout(showAuth = true) {
   state.token = "";
   state.user = null;
   localStorage.removeItem("xeno_token");
+  clearMediaCache();
   Object.values(state.polling).forEach((id) => clearInterval(id));
   state.polling = {};
   if (showAuth) {
@@ -264,11 +295,11 @@ function artifactNode(art) {
   const url = `/api/files/${art.output_key}`;
   if (art.kind === "video") {
     const video = el("video", "gen-media");
-    video.src = url; video.controls = true; video.preload = "metadata";
+    setMediaSrc(video, url); video.controls = true; video.preload = "metadata";
     wrap.appendChild(video);
   } else {
     const img = el("img", "gen-media");
-    img.src = url; img.alt = art.prompt || "Generated image"; img.loading = "lazy";
+    setMediaSrc(img, url); img.alt = art.prompt || "Generated image";
     wrap.appendChild(img);
   }
   return wrap;
@@ -281,7 +312,7 @@ function renderMessage(m) {
   const meta = m.meta || {};
   if (m.role === "user" && meta.image_key) {
     const img = el("img", "attached");
-    img.src = `/api/files/${meta.image_key}`; img.alt = "Attachment";
+    setMediaSrc(img, `/api/files/${meta.image_key}`); img.alt = "Attachment";
     bubble.appendChild(img);
   }
   const content = el("div", null, m.content || "");
@@ -363,7 +394,12 @@ $("chat-file").addEventListener("change", async (e) => {
     form.append("file", file);
     const res = await api("/api/files/upload", { method: "POST", body: form });
     state.attach = res;
-    $("attach-img").src = res.url;
+    // Preview the local file; no need to download it back from the server.
+    const previewUrl = URL.createObjectURL(file);
+    const preview = $("attach-img");
+    if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+    preview.dataset.objectUrl = previewUrl;
+    preview.src = previewUrl;
     $("attach-name").textContent = res.filename;
     $("attach-preview").hidden = false;
     updateModelSelect();
@@ -579,10 +615,10 @@ async function pollJob(jobId, kind, resultBox) {
       resultBox.innerHTML = "";
       const url = `${job.output_url}?t=${Date.now()}`;
       if (kind === "video") {
-        const video = el("video"); video.src = url; video.controls = true; video.autoplay = true;
+        const video = el("video"); setMediaSrc(video, url); video.controls = true; video.autoplay = true;
         resultBox.appendChild(video);
       } else {
-        const img = el("img"); img.src = url; img.alt = job.prompt;
+        const img = el("img"); setMediaSrc(img, url); img.alt = job.prompt;
         resultBox.appendChild(img);
       }
       loadGallery(kind);
@@ -613,10 +649,10 @@ async function loadGallery(kind) {
       const card = el("div", "gallery-item");
       const url = `${job.output_url}?t=${job.started_at || ""}`;
       if (kind === "video") {
-        const video = el("video"); video.src = url; video.controls = true; video.preload = "metadata";
+        const video = el("video"); setMediaSrc(video, url); video.controls = true; video.preload = "metadata";
         card.appendChild(video);
       } else {
-        const img = el("img"); img.src = url; img.loading = "lazy"; img.alt = job.prompt;
+        const img = el("img"); setMediaSrc(img, url); img.alt = job.prompt;
         card.appendChild(img);
       }
       const meta = el("div", "meta", `${job.model_id} · ${job.duration_ms ? Math.round(job.duration_ms / 1000) + "s" : ""}`);
