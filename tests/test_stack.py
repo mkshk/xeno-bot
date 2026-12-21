@@ -220,3 +220,9 @@ def test_comfyui_headless_filter_keeps_runtime_deps():
     ]
     kept = [line for line in sample if not regex.search(line)]
     assert kept == ["torchsde", "comfy-kitchen==0.2.44", "comfy-aimdo==0.6.2"]
+
+
+def test_every_service_joins_the_stack_network():
+    # A service without `networks` makes compose create a stray <project>_default network.
+    for name, svc in SERVICES.items():
+        assert "xeno-net" in svc.get("networks", []), f"{name} is not on xeno-net"

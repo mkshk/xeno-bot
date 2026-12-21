@@ -229,6 +229,7 @@ services:
     entrypoint: ["python", "/xeno/download_models.py", "--manifest", "/xeno/comfyui_models.yaml", "--models-dir", "/models"]
     environment:
       HF_TOKEN: ${HF_TOKEN:-}
+    networks: [xeno-net]
     volumes:
       - ./docker/comfyui/download_models.py:/xeno/download_models.py:ro
       - ./config/comfyui_models.yaml:/xeno/comfyui_models.yaml:ro
