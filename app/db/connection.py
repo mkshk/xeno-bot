@@ -1,6 +1,6 @@
 from collections.abc import AsyncIterator
 
-from sqlalchemy import event, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -42,6 +42,32 @@ async def init_db(target_engine: AsyncEngine | None = None) -> None:
             await conn.execute(text(f"CREATE SCHEMA IF NOT EXISTS {SCHEMA}"))
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
+
+
+async def schema_drift(target_engine: AsyncEngine | None = None) -> list[str]:
+    """Columns the models expect but the database lacks.
+
+    The initial migration uses create_all(checkfirst=True), so tables left over
+    from an older schema are silently kept; this turns that into a clear error
+    at startup instead of a 500 on the first insert.
+    """
+    eng = target_engine or engine
+
+    def _diff(sync_conn) -> list[str]:
+        insp = inspect(sync_conn)
+        problems: list[str] = []
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name, schema=table.schema):
+                problems.append(f"missing table {table.schema}.{table.name}")
+                continue
+            existing = {c["name"] for c in insp.get_columns(table.name, schema=table.schema)}
+            for column in table.columns:
+                if column.name not in existing:
+                    problems.append(f"{table.schema}.{table.name} lacks column {column.name}")
+        return problems
+
+    async with eng.connect() as conn:
+        return await conn.run_sync(_diff)
 
 
 async def ensure_gpu_lock_row(session: AsyncSession) -> None:

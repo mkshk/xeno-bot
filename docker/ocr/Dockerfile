@@ -17,6 +17,9 @@ RUN apt-get update \
 # (CUDA 12.6 index) and give the service an NVIDIA GPU reservation; it then
 # shares the same GPU as Ollama/ComfyUI and should be started while idle.
 RUN pip install paddlepaddle==3.2.1 "paddleocr[doc-parser]>=3.6.0" fastapi "uvicorn[standard]"
+# FastAPI's File/UploadFile parameters need python-multipart; without it the
+# service crashes at import time.
+RUN pip install "python-multipart>=0.0.20"
 
 COPY services/ocr /srv
 

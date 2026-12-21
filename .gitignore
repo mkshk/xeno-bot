@@ -89,9 +89,12 @@ htmlcov/
 .tox/
 
 # Alembic
-alembic.ini
 migrations/versions/*.pyc
 
 # Misc
 .gitattributes
 AGENTS.md
+
+# Local runtime data (lives in $XENO_DATA_DIR, never in the repo)
+data/
+/ComfyUI/alembic.ini

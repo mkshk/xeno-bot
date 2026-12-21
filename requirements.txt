@@ -1,3 +1,7 @@
+# Xeno API runtime dependencies.
+# The API never runs model weights itself: chat/vision/embeddings go to Ollama,
+# diffusion to ComfyUI and OCR to the OCR service. Keep torch & co out of here.
+
 # FastAPI and web
 fastapi==0.168.3
 uvicorn[standard]==0.58.0
@@ -12,6 +16,13 @@ psycopg==3.3.10
 psycopg-binary==3.3.10
 psycopg-pool==3.3.4
 greenlet==3.5.6
+pgvector==0.5.1
+
+# Auth
+PyJWT==2.15.1
+
+# Object storage (SeaweedFS S3 gateway)
+boto3==1.45.5
 
 # Pydantic
 pydantic==2.14.4
@@ -31,22 +42,6 @@ langchain-core==1.9.5
 langchain-protocol==0.0.22
 langsmith==0.18.0
 
-# PyTorch with CUDA 12.1
-torch==2.5.1
-torchvision==0.20.1
-torchaudio==2.5.1
-
-# Diffusers
-diffusers==0.31.0
-transformers==4.46.2
-accelerate==1.1.1
-safetensors==0.4.5
-huggingface-hub==0.26.5
-
-# Resource monitoring
+# Resource monitoring (nvidia-ml-py provides the `pynvml` module)
 psutil==6.1.0
-pynvml==11.5.0
-nvidia-ml-py==12.570.86
-
-# Image processing
-Pillow==11.0.0
+nvidia-ml-py==13.620.70

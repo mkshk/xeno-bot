@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-in-env"
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24 * 7
+    # When false, only the very first account can be created (the owner);
+    # everyone after that must be added while registration is open.
+    allow_registration: bool = True
 
     ollama_base_url: str = "http://ollama:11434"
     ollama_timeout_s: float = 300.0
@@ -70,6 +73,21 @@ class Settings(BaseSettings):
     @property
     def is_sqlite(self) -> bool:
         return self.database_url.startswith("sqlite")
+
+
+WEAK_SECRETS = {"", "change-me-in-env", "changeme", "secret", "test"}
+
+
+def production_config_errors(cfg: "Settings") -> list[str]:
+    """Problems that must block a production start (an exposed, always-on host)."""
+    if cfg.app_env != "production":
+        return []
+    errors: list[str] = []
+    if cfg.jwt_secret in WEAK_SECRETS or len(cfg.jwt_secret) < 32:
+        errors.append("JWT_SECRET is missing, a placeholder or shorter than 32 characters (run ./xeno.sh init).")
+    if cfg.is_sqlite:
+        errors.append("DATABASE_URL points at SQLite; production must use PostgreSQL.")
+    return errors
 
 
 @lru_cache

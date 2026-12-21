@@ -19,7 +19,7 @@ async def list_models(user: CurrentUser, runtime: Runtime = Depends(get_runtime)
     for spec in runtime.registry.list():
         entry = spec.model_dump()
         if spec.backend == "ollama":
-            entry["installed"] = None if not installed else ((spec.model or spec.id) in installed)
+            entry["installed"] = ((spec.model or spec.id) in installed) if ollama_ok else None
         else:
             entry["installed"] = None
         grouped.setdefault(spec.capability, []).append(entry)

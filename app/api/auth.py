@@ -2,10 +2,11 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, DbSession
+from app.core.config import settings
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.models import User
 
@@ -52,6 +53,10 @@ async def register(body: RegisterRequest, session: DbSession) -> TokenResponse:
     email = body.email.strip().lower()
     if not _EMAIL_RE.match(email):
         raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if not settings.allow_registration:
+        user_count = (await session.execute(select(func.count()).select_from(User))).scalar_one()
+        if user_count > 0:
+            raise HTTPException(status_code=403, detail="Registration is closed on this server. Ask the owner for an account.")
     existing = (await session.execute(select(User).where(User.email == email))).scalars().first()
     if existing is not None:
         raise HTTPException(status_code=409, detail="An account with this email already exists")
