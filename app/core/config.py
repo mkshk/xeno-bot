@@ -38,6 +38,8 @@ class Settings(BaseSettings):
 
     comfyui_base_url: str = "http://comfyui:8188"
     comfyui_timeout_s: float = 1800.0
+    # Video on an 8 GB card with weight offloading can take well over 30 minutes.
+    comfyui_video_timeout_s: float = 3 * 3600.0
     comfyui_poll_interval_s: float = 1.0
     comfyui_client_id: str = "xeno-api"
 

@@ -224,3 +224,16 @@ button.wide { width: 100%; }
 
 /* Protected media that failed to load (see setMediaSrc in app.js). */
 .media-error { min-height: 120px; outline: 1px dashed rgba(248, 113, 113, 0.6); }
+
+/* Persisted job progress (see renderJobProgress in app.js). */
+.job-progress { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 520px; padding: 8px; }
+.job-progress-head { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.job-stage { font-size: 13px; text-transform: capitalize; }
+.job-prompt { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress-bar { position: relative; height: 8px; border-radius: 999px; background: var(--surface); overflow: hidden; }
+.progress-fill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 0.6s ease; }
+.progress-bar.indeterminate .progress-fill { width: 35%; position: absolute; animation: progress-slide 1.4s ease-in-out infinite; }
+@keyframes progress-slide { from { left: -35%; } to { left: 100%; } }
+button.ghost.small { align-self: flex-start; padding: 5px 12px; font-size: 13px; }
+.gallery-placeholder { min-height: 120px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 10px; font-size: 13px; color: var(--muted); text-align: center; }
+.gallery-item.status-failed, .gallery-item.status-cancelled { opacity: 0.75; }

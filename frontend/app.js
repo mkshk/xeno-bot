@@ -139,6 +139,7 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
 
 function switchView(view) {
   state.view = view;
+  localStorage.setItem("xeno_view", view);
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
   const titles = { chat: "Chat", images: "Images", videos: "Videos", documents: "Documents", memory: "Memory", system: "System" };
@@ -146,8 +147,8 @@ function switchView(view) {
   $("model-select").hidden = view !== "chat";
   $("sidebar").classList.remove("open");
   if (view === "chat") updateModelSelect();
-  if (view === "images") { loadGallery("image"); updateGalleryDefaults("image"); }
-  if (view === "videos") { loadGallery("video"); updateGalleryDefaults("video"); }
+  if (view === "images") { loadGallery("image"); updateGalleryDefaults("image"); resumeActiveJobs("image"); }
+  if (view === "videos") { loadGallery("video"); updateGalleryDefaults("video"); resumeActiveJobs("video"); }
   if (view === "documents") loadDocuments();
   if (view === "memory") loadMemories();
   if (view === "system") loadSystem();
@@ -224,8 +225,15 @@ async function refreshGpu() {
     state.gpu = status;
     const pill = $("gpu-pill");
     const banner = $("gpu-banner");
+    pill.onclick = null;
+    pill.style.cursor = "";
     if (status.locked) {
       pill.className = "gpu-pill busy";
+      if (status.kind === "image" || status.kind === "video") {
+        pill.style.cursor = "pointer";
+        pill.title = "Show the running job";
+        pill.onclick = () => switchView(`${status.kind}s`);
+      }
       const elapsed = formatElapsed(status.acquired_at);
       pill.textContent = `GPU: ${status.label || status.kind || "busy"}${elapsed ? ` · ${elapsed}` : ""}`;
       $("gpu-banner-text").textContent = `GPU is busy with ${status.label || status.kind}${elapsed ? ` (running ${elapsed})` : ""}. Wait for it to finish before sending another task.`;
@@ -588,10 +596,65 @@ function jobPayload(kind) {
   };
 }
 
+/* Jobs are persisted server-side (status, stage, progress), so the page can
+   leave, reload or come back later and pick up whatever is still running. */
+const activePolls = new Set();
+
+function mediaEls(kind) {
+  return {
+    errorBox: $(kind === "image" ? "image-error" : "video-error"),
+    resultBox: $(kind === "image" ? "image-result" : "video-result"),
+    button: $(kind === "image" ? "image-generate" : "video-generate"),
+  };
+}
+
+function renderJobProgress(resultBox, job, kind) {
+  resultBox.innerHTML = "";
+  const wrap = el("div", "job-progress");
+  const head = el("div", "job-progress-head");
+  head.appendChild(el("span", "spinner"));
+  const elapsed = formatElapsed(job.started_at || job.created_at);
+  head.appendChild(el("span", null, `${job.status === "queued" ? "Queued" : "Generating"}${elapsed ? ` · ${elapsed}` : ""}`));
+  wrap.appendChild(head);
+  wrap.appendChild(el("div", "job-stage muted", job.stage || "starting"));
+  const bar = el("div", "progress-bar");
+  const fill = el("div", "progress-fill");
+  if (typeof job.progress === "number") {
+    fill.style.width = `${Math.round(job.progress * 100)}%`;
+  } else {
+    bar.classList.add("indeterminate");
+  }
+  bar.appendChild(fill);
+  wrap.appendChild(bar);
+  wrap.appendChild(el("div", "job-prompt muted", job.prompt));
+  const cancel = el("button", "ghost small", "Cancel");
+  cancel.addEventListener("click", async () => {
+    cancel.disabled = true;
+    try { await api(`/api/jobs/${job.id}/cancel`, { method: "POST" }); refreshGpu(); }
+    catch (err) { toast(err.message, true); cancel.disabled = false; }
+  });
+  wrap.appendChild(cancel);
+  resultBox.appendChild(wrap);
+}
+
+function renderJobResult(resultBox, job, kind) {
+  resultBox.innerHTML = "";
+  if (job.status === "succeeded" && job.output_url) {
+    const url = `${job.output_url}?t=${job.finished_at || ""}`;
+    if (kind === "video") {
+      const video = el("video"); setMediaSrc(video, url); video.controls = true; video.autoplay = true;
+      resultBox.appendChild(video);
+    } else {
+      const img = el("img"); setMediaSrc(img, url); img.alt = job.prompt;
+      resultBox.appendChild(img);
+    }
+  } else {
+    resultBox.appendChild(el("p", "error", job.error || `Job ${job.status}`));
+  }
+}
+
 async function generateMedia(kind) {
-  const errorBox = $(kind === "image" ? "image-error" : "video-error");
-  const resultBox = $(kind === "image" ? "image-result" : "video-result");
-  const button = $(kind === "image" ? "image-generate" : "video-generate");
+  const { errorBox, resultBox, button } = mediaEls(kind);
   errorBox.hidden = true;
   const payload = jobPayload(kind);
   if (!payload.prompt) { errorBox.textContent = "Write a prompt first"; errorBox.hidden = false; return; }
@@ -599,49 +662,63 @@ async function generateMedia(kind) {
   try {
     const imageKey = await uploadSourceImage($(kind === "image" ? "image-file" : "video-file"));
     if (imageKey) payload.image_key = imageKey;
-    resultBox.innerHTML = "";
-    const loading = el("div", "media-result");
-    loading.appendChild(el("span", "spinner"));
-    loading.appendChild(el("span", "muted", "  Generating..."));
-    resultBox.appendChild(loading);
     const job = await api(`/api/${kind}s/generate`, { method: "POST", body: payload });
-    await pollJob(job.id, kind, resultBox);
+    renderJobProgress(resultBox, job, kind);
+    refreshGpu();
+    await pollJob(job.id, kind);
   } catch (err) {
     errorBox.textContent = err.message;
     errorBox.hidden = false;
     toast(err.message, true);
-    refreshGpu();
-  } finally {
     button.disabled = false;
     refreshGpu();
   }
 }
 
-async function pollJob(jobId, kind, resultBox) {
-  for (let i = 0; i < 1200; i++) {
-    const job = await api(`/api/jobs/${jobId}`);
-    if (job.status === "succeeded") {
-      resultBox.innerHTML = "";
-      const url = `${job.output_url}?t=${Date.now()}`;
-      if (kind === "video") {
-        const video = el("video"); setMediaSrc(video, url); video.controls = true; video.autoplay = true;
-        resultBox.appendChild(video);
-      } else {
-        const img = el("img"); setMediaSrc(img, url); img.alt = job.prompt;
-        resultBox.appendChild(img);
+async function pollJob(jobId, kind) {
+  if (activePolls.has(jobId)) return;
+  activePolls.add(jobId);
+  const { resultBox, button } = mediaEls(kind);
+  button.disabled = true;
+  let failures = 0;
+  try {
+    // No client-side deadline: the server owns timeouts (videos can take an hour
+    // or more on an 8 GB card) and every state below is persisted.
+    while (state.token) {
+      let job;
+      try {
+        job = await api(`/api/jobs/${jobId}`);
+        failures = 0;
+      } catch (err) {
+        if (++failures >= 10) throw err; // API restarting: keep trying for a while
+        await new Promise((r) => setTimeout(r, 3000));
+        continue;
       }
+      if (job.status === "queued" || job.status === "running") {
+        if (state.view === `${kind}s`) renderJobProgress(resultBox, job, kind);
+        await new Promise((r) => setTimeout(r, kind === "video" ? 2000 : 1000));
+        continue;
+      }
+      renderJobResult(resultBox, job, kind);
+      if (job.status === "succeeded") toast(`${kind === "video" ? "Video" : "Image"} ready`);
       loadGallery(kind);
       return job;
     }
-    if (job.status === "failed" || job.status === "cancelled") {
-      resultBox.innerHTML = "";
-      resultBox.appendChild(el("p", "error", job.error || `Job ${job.status}`));
-      loadGallery(kind);
-      return job;
-    }
-    await new Promise((r) => setTimeout(r, kind === "video" ? 2500 : 1200));
+  } finally {
+    activePolls.delete(jobId);
+    button.disabled = false;
+    refreshGpu();
   }
-  throw new Error("Timed out waiting for the job");
+}
+
+async function resumeActiveJobs(kind) {
+  try {
+    const active = await api(`/api/jobs?kind=${kind}&status=active&limit=1`);
+    if (!active.length) return;
+    const job = active[0];
+    renderJobProgress(mediaEls(kind).resultBox, job, kind);
+    pollJob(job.id, kind);
+  } catch (_) { /* ignore */ }
 }
 
 $("image-generate").addEventListener("click", () => generateMedia("image"));
@@ -652,20 +729,33 @@ async function loadGallery(kind) {
     const jobs = await api(`/api/jobs?kind=${kind}&limit=24`);
     const container = $(kind === "image" ? "image-gallery" : "video-gallery");
     container.innerHTML = "";
-    const done = jobs.filter((j) => j.status === "succeeded" && j.output_url);
-    if (!done.length) { container.appendChild(el("p", "muted", "Nothing generated yet.")); return; }
-    done.forEach((job) => {
-      const card = el("div", "gallery-item");
-      const url = `${job.output_url}?t=${job.started_at || ""}`;
-      if (kind === "video") {
-        const video = el("video"); setMediaSrc(video, url); video.controls = true; video.preload = "metadata";
-        card.appendChild(video);
+    if (!jobs.length) { container.appendChild(el("p", "muted", "Nothing generated yet.")); return; }
+    jobs.forEach((job) => {
+      const card = el("div", `gallery-item status-${job.status}`);
+      if (job.status === "succeeded" && job.output_url) {
+        const url = `${job.output_url}?t=${job.finished_at || ""}`;
+        if (kind === "video") {
+          const video = el("video"); setMediaSrc(video, url); video.controls = true; video.preload = "metadata";
+          card.appendChild(video);
+        } else {
+          const img = el("img"); setMediaSrc(img, url); img.alt = job.prompt;
+          card.appendChild(img);
+        }
       } else {
-        const img = el("img"); setMediaSrc(img, url); img.alt = job.prompt;
-        card.appendChild(img);
+        const placeholder = el("div", "gallery-placeholder");
+        if (job.status === "queued" || job.status === "running") {
+          const pct = typeof job.progress === "number" ? ` · ${Math.round(job.progress * 100)}%` : "";
+          placeholder.appendChild(el("span", "spinner"));
+          placeholder.appendChild(el("span", null, ` ${job.stage || job.status}${pct}`));
+        } else {
+          placeholder.appendChild(el("span", "error", job.status === "cancelled" ? "Cancelled" : "Failed"));
+          if (job.error) placeholder.title = job.error;
+        }
+        card.appendChild(placeholder);
       }
-      const meta = el("div", "meta", `${job.model_id} · ${job.duration_ms ? Math.round(job.duration_ms / 1000) + "s" : ""}`);
-      meta.title = job.prompt;
+      const secs = job.duration_ms ? `${Math.round(job.duration_ms / 1000)}s` : formatElapsed(job.started_at);
+      const meta = el("div", "meta", `${job.model_id}${secs ? ` · ${secs}` : ""}`);
+      meta.title = job.prompt + (job.error ? `\n\n${job.error}` : "");
       card.appendChild(meta);
       container.appendChild(card);
     });
@@ -867,7 +957,8 @@ async function enterApp() {
   await loadConversations();
   await refreshGpu();
   setInterval(refreshGpu, 4000);
-  switchView("chat");
+  const saved = localStorage.getItem("xeno_view");
+  switchView(document.getElementById(`view-${saved}`) ? saved : "chat");
 }
 
 (async function init() {

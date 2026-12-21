@@ -7,12 +7,14 @@ from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
+import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
 from app.db.models import GenerationJob
 from app.models.registry import ModelRegistry, ModelSpec, get_registry
-from app.services.comfyui import ComfyUIClient, ComfyUIError
+from app.services.comfyui import ComfyUIClient, ComfyUIError, ComfyUITimeout
 from app.services.gpu_scheduler import GpuLease, GpuScheduler
 from app.services.ollama_client import OllamaClient
 from app.services.storage import ObjectStorage
@@ -120,6 +122,7 @@ class GenerationService:
         self.registry = registry or get_registry()
         self.workflows = workflows or WorkflowRenderer()
         self._running: dict[str, asyncio.Task] = {}
+        self._stopping = False
 
     def build_workflow(
         self,
@@ -218,29 +221,102 @@ class GenerationService:
         started = time.monotonic()
         image_name: str | None = None
         if image_bytes is not None:
+            await self._update(job.id, stage="uploading source image")
             upload_name = self._image_filename(str(job.id), image_content_type)
             image_name = await self.comfyui.upload_image(image_bytes, upload_name, image_content_type or "image/png")
         workflow = self.build_workflow(spec, job.prompt, job.params or {}, str(job.id), image_name=image_name)
         # Free the GPU from Ollama's LLM before diffusion runs.
+        await self._update(job.id, stage="freeing GPU")
         await self.ollama.unload_all()
         try:
-            prompt_id, files = await self.comfyui.run(workflow)
+            prompt_id = await self.comfyui.submit(workflow)
+            # Persist immediately: a restarted API finds the ComfyUI prompt by this id.
             job.prompt_id = prompt_id
-            output = files[0]
-            data = await self.comfyui.fetch_file(output)
-            ext = Path(output.filename).suffix or (".mp4" if job.kind == "video" else ".png")
-            key = f"outputs/{job.user_id}/{job.id}{ext}"
-            content_type = "video/mp4" if job.kind == "video" else "image/png"
-            await self.storage.put_bytes(key, data, content_type)
-            job.output_key = key
-            job.status = "succeeded"
-            job.error = None
+            await self._update(job.id, prompt_id=prompt_id, stage="queued in ComfyUI")
+            entry = await self._await_prompt(job.id, job.kind, prompt_id, _node_types(workflow))
+            await self._store_output(job, entry)
         finally:
-            await self.comfyui.free(unload_models=True, free_memory=True)
+            if not self._stopping:
+                await self.comfyui.free(unload_models=True, free_memory=True)
         job.duration_ms = int((time.monotonic() - started) * 1000)
         job.gpu_seconds = round(time.monotonic() - started, 2)
         job.finished_at = datetime.now(timezone.utc)
         return job
+
+    async def _update(self, job_id: UUID, **values: Any) -> None:
+        """Write progress fields in their own short transaction."""
+        values.setdefault("heartbeat_at", datetime.now(timezone.utc))
+        async with self.session_factory() as session:
+            job = await session.get(GenerationJob, job_id)
+            if job is None:
+                return
+            for key, value in values.items():
+                setattr(job, key, value)
+            await session.commit()
+
+    async def _await_prompt(self, job_id: UUID, kind: str, prompt_id: str, node_types: dict[str, str]) -> dict[str, Any]:
+        """Wait for a ComfyUI prompt while persisting its stage/progress."""
+        timeout = settings.comfyui_video_timeout_s if kind == "video" else settings.comfyui_timeout_s
+        deadline = time.monotonic() + timeout
+        last_write = 0.0
+        last_stage: str | None = None
+
+        async def on_update(update: dict[str, Any]) -> None:
+            nonlocal last_write, last_stage
+            now = time.monotonic()
+            if update["stage"] != last_stage or now - last_write >= 2.0:
+                last_stage, last_write = update["stage"], now
+                await self._update(job_id, stage=update["stage"], progress=update["progress"])
+
+        watcher = asyncio.create_task(self.comfyui.watch_progress(prompt_id, node_types, on_update))
+        missing = unreachable = 0
+        try:
+            while time.monotonic() < deadline:
+                try:
+                    state, entry = await self.comfyui.prompt_state(prompt_id)
+                    unreachable = 0
+                except (ComfyUIError, httpx.HTTPError) as exc:
+                    unreachable += 1
+                    if unreachable * self.comfyui.poll_interval_s > 300:
+                        raise ComfyUIError(f"ComfyUI unreachable for 5 minutes: {exc}") from exc
+                    state, entry = "unknown", None
+                if state == "done":
+                    return entry or {}
+                if state == "error":
+                    raise ComfyUIError(f"ComfyUI execution failed: {(entry or {}).get('message', 'unknown error')}")
+                missing = missing + 1 if state == "missing" else 0
+                if missing >= 5:
+                    raise ComfyUIError("ComfyUI no longer has this job (it was restarted or the job was removed)")
+                if state == "pending" and last_stage != "waiting in ComfyUI queue":
+                    await on_update({"stage": "waiting in ComfyUI queue", "progress": None})
+                elif time.monotonic() - last_write >= 15.0:
+                    last_write = time.monotonic()
+                    await self._update(job_id)  # heartbeat only
+                await asyncio.sleep(self.comfyui.poll_interval_s)
+            raise ComfyUITimeout(f"ComfyUI generation {prompt_id} timed out after {int(timeout)}s")
+        finally:
+            watcher.cancel()
+            try:
+                await watcher
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+
+    async def _store_output(self, job: GenerationJob, entry: dict[str, Any]) -> None:
+        files = self.comfyui.extract_files(entry)
+        if not files:
+            raise ComfyUIError("ComfyUI finished but produced no output files")
+        await self._update(job.id, stage="saving output", progress=1.0)
+        output = files[0]
+        data = await self.comfyui.fetch_file(output)
+        ext = Path(output.filename).suffix or (".mp4" if job.kind == "video" else ".png")
+        key = f"outputs/{job.user_id}/{job.id}{ext}"
+        content_type = "video/mp4" if job.kind == "video" else "image/png"
+        await self.storage.put_bytes(key, data, content_type)
+        job.output_key = key
+        job.status = "succeeded"
+        job.error = None
+        job.stage = "done"
+        job.progress = 1.0
 
     async def create_job(
         self,
@@ -284,7 +360,10 @@ class GenerationService:
             if job is None:
                 return None
             job.status = "running"
+            job.stage = "starting"
+            job.progress = None
             job.started_at = datetime.now(timezone.utc)
+            job.heartbeat_at = job.started_at
             await session.commit()
         task_id = lease.task_id if lease else str(job_id)
         try:
@@ -299,7 +378,12 @@ class GenerationService:
                     return await self._finish_job(job_id, image_bytes, image_content_type)
             return await self._finish_job(job_id, image_bytes, image_content_type)
         except asyncio.CancelledError:
-            await self._mark_cancelled(job_id)
+            if self._stopping:
+                # API shutting down: leave the job "running" so recover() on the
+                # next start re-attaches to the ComfyUI prompt instead of losing it.
+                await self._update(job_id, stage="API restarting; will resume")
+            else:
+                await self._mark_cancelled(job_id)
             raise
         except Exception as exc:  # noqa: BLE001 - failure is stored on the job
             logger.exception("Generation job %s failed", job_id)
@@ -310,6 +394,7 @@ class GenerationService:
                         job.finished_at = datetime.now(timezone.utc)
                     else:
                         job.status = "failed"
+                        job.stage = "failed"
                         job.error = str(exc)[:2000]
                         job.finished_at = datetime.now(timezone.utc)
                     await session.commit()
@@ -329,9 +414,11 @@ class GenerationService:
             try:
                 job = await self._execute(job, image_bytes, image_content_type)
             except asyncio.CancelledError:
-                job.status = "cancelled"
-                job.finished_at = datetime.now(timezone.utc)
-                await session.commit()
+                if not self._stopping:
+                    job.status = "cancelled"
+                    job.stage = "cancelled"
+                    job.finished_at = datetime.now(timezone.utc)
+                    await session.commit()
                 raise
             await session.commit()
             await session.refresh(job)
@@ -342,6 +429,7 @@ class GenerationService:
             job = await session.get(GenerationJob, job_id)
             if job is not None and job.status in ("queued", "running"):
                 job.status = "cancelled"
+                job.stage = "cancelled"
                 job.finished_at = datetime.now(timezone.utc)
                 await session.commit()
 
@@ -367,14 +455,26 @@ class GenerationService:
         if job.status in ("succeeded", "failed", "cancelled"):
             return job
         job.status = "cancelled"
+        job.stage = "cancelled"
         job.finished_at = datetime.now(timezone.utc)
         await session.commit()
         await session.refresh(job)
         if job.prompt_id:
-            await self.comfyui.interrupt()
+            try:
+                state, _ = await self.comfyui.prompt_state(job.prompt_id)
+            except (ComfyUIError, httpx.HTTPError):
+                state = "running"
+            if state == "pending":
+                await self.comfyui.delete_queued(job.prompt_id)
+            elif state == "running":
+                await self.comfyui.interrupt()
+        task = self._running.get(str(job_id))
+        if task is not None and not task.done():
+            task.cancel()  # releases the GPU lease via hold()
         return job
 
     async def shutdown(self) -> None:
+        self._stopping = True
         tasks = list(self._running.values())
         for task in tasks:
             task.cancel()
@@ -382,3 +482,103 @@ class GenerationService:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._running.clear()
 
+    # ---------- restart recovery ----------
+
+    async def _mark_failed(self, job_id: UUID, message: str) -> None:
+        async with self.session_factory() as session:
+            job = await session.get(GenerationJob, job_id)
+            if job is not None and job.status in ("queued", "running"):
+                job.status = "failed"
+                job.stage = "failed"
+                job.error = message
+                job.finished_at = datetime.now(timezone.utc)
+                await session.commit()
+
+    def _node_types_for(self, job: GenerationJob) -> dict[str, str]:
+        try:
+            spec = self.registry.require(job.model_id)
+            params = job.params or {}
+            image = "placeholder.png" if params.get("image_key") else None
+            return _node_types(self.build_workflow(spec, job.prompt, params, str(job.id), image_name=image))
+        except Exception:  # noqa: BLE001 - only used for nicer stage names
+            return {}
+
+    async def recover(self) -> dict[str, int]:
+        """Reconcile jobs left queued/running by a previous API process.
+
+        Call once at startup, after the GPU lock has been reset. Jobs whose
+        ComfyUI prompt is still queued/running are re-attached (holding the GPU
+        lock again), finished ones are collected, and jobs that cannot be
+        resumed are marked failed with the reason.
+        """
+        counts = {"resumed": 0, "collected": 0, "failed": 0}
+        async with self.session_factory() as session:
+            jobs = (
+                await session.execute(
+                    select(GenerationJob)
+                    .where(GenerationJob.status.in_(("queued", "running")))
+                    .order_by(GenerationJob.created_at)
+                )
+            ).scalars().all()
+        for job in jobs:
+            if not job.prompt_id:
+                await self._mark_failed(job.id, "Interrupted by a server restart before it reached ComfyUI. Please try again.")
+                counts["failed"] += 1
+                continue
+            try:
+                state, entry = await self.comfyui.prompt_state(job.prompt_id)
+            except (ComfyUIError, httpx.HTTPError):
+                state, entry = "unknown", None  # ComfyUI still booting: let the resume loop decide
+            if state == "done":
+                try:
+                    await self._finish_recovered(job, entry or {})
+                    counts["collected"] += 1
+                except Exception as exc:  # noqa: BLE001
+                    await self._mark_failed(job.id, f"Could not collect output after restart: {exc}")
+                    counts["failed"] += 1
+            elif state == "error":
+                await self._mark_failed(job.id, f"ComfyUI execution failed: {(entry or {}).get('message', 'unknown error')}")
+                counts["failed"] += 1
+            elif state == "missing":
+                await self._mark_failed(job.id, "ComfyUI restarted before the job finished. Please try again.")
+                counts["failed"] += 1
+            else:
+                lease = await self.scheduler.wait_acquire(
+                    f"resume-{job.id}", job.kind, f"{job.kind} generation ({job.model_id})", owner=f"user:{job.user_id}"
+                )
+                await self._update(job.id, stage="resumed after restart")
+                self.spawn(self._resume(job, lease), job.id)
+                counts["resumed"] += 1
+        if jobs:
+            logger.info("Recovered generation jobs: %s", counts)
+        return counts
+
+    async def _finish_recovered(self, job: GenerationJob, entry: dict[str, Any]) -> None:
+        async with self.session_factory() as session:
+            fresh = await session.get(GenerationJob, job.id)
+            if fresh is None:
+                return
+            await self._store_output(fresh, entry)
+            fresh.finished_at = datetime.now(timezone.utc)
+            if fresh.started_at is not None:
+                started = fresh.started_at if fresh.started_at.tzinfo else fresh.started_at.replace(tzinfo=timezone.utc)
+                fresh.duration_ms = int((fresh.finished_at - started).total_seconds() * 1000)
+            await session.commit()
+
+    async def _resume(self, job: GenerationJob, lease: GpuLease) -> None:
+        try:
+            async with self.scheduler.hold(lease):
+                entry = await self._await_prompt(job.id, job.kind, job.prompt_id or "", self._node_types_for(job))
+                await self._finish_recovered(job, entry)
+                await self.comfyui.free(unload_models=True, free_memory=True)
+        except asyncio.CancelledError:
+            if not self._stopping:
+                await self._mark_cancelled(job.id)
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Resumed job %s failed", job.id)
+            await self._mark_failed(job.id, str(exc)[:2000])
+
+
+def _node_types(workflow: dict[str, Any]) -> dict[str, str]:
+    return {str(nid): str(node.get("class_type", "")) for nid, node in workflow.items() if isinstance(node, dict)}

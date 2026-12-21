@@ -43,7 +43,14 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             )
         async with async_session_maker() as session:
             await ensure_gpu_lock_row(session)
-        await active_runtime.scheduler.reap_expired()
+        # Single API process: a lock held at boot is a leftover of the previous
+        # process. Then re-attach to (or settle) jobs that process left running.
+        if await active_runtime.scheduler.reset():
+            logger.info("Cleared GPU lock left by the previous API process")
+        try:
+            await active_runtime.generation.recover()
+        except Exception as exc:  # noqa: BLE001 - never block startup on recovery
+            logger.exception("Generation job recovery failed: %s", exc)
         try:
             await active_runtime.storage.ensure_bucket()
         except Exception as exc:  # noqa: BLE001 - storage may come up slightly later
