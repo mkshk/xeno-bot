@@ -226,3 +226,20 @@ def test_every_service_joins_the_stack_network():
     # A service without `networks` makes compose create a stray <project>_default network.
     for name, svc in SERVICES.items():
         assert "xeno-net" in svc.get("networks", []), f"{name} is not on xeno-net"
+
+
+@pytest.mark.skipif(not os.environ.get("XENO_CHECK_URLS"), reason="set XENO_CHECK_URLS=1 to check download URLs (network)")
+def test_comfyui_manifest_urls_resolve():
+    import urllib.request
+
+    manifest = yaml.safe_load((ROOT / "config" / "comfyui_models.yaml").read_text())
+    dead = []
+    for entry in manifest["models"]:
+        req = urllib.request.Request(entry["url"], method="HEAD", headers={"User-Agent": "xeno-manifest-check/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                if resp.status >= 400:
+                    dead.append(f"{entry['target']}: HTTP {resp.status}")
+        except Exception as exc:  # noqa: BLE001
+            dead.append(f"{entry['target']}: {exc}")
+    assert not dead, "dead download URLs: " + "; ".join(dead)
