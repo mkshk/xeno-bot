@@ -2,7 +2,7 @@ import math
 from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import bindparam, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Document, DocumentChunk, Memory
@@ -33,29 +33,30 @@ async def search_document_chunks(
 ) -> list[dict[str, Any]]:
     is_pg = session.bind.dialect.name == "postgresql" if session.bind is not None else False
     if is_pg:
+        params: dict[str, Any] = {
+            "q": vector_literal(query_vector),
+            "uid": user_id,
+            "min_score": min_score,
+            "k": top_k,
+        }
+        # Optional filters are added only when used: an untyped NULL parameter
+        # (":ids IS NULL OR ...") makes asyncpg fail with AmbiguousParameterError.
+        doc_filter = ""
+        if document_ids:
+            doc_filter = "AND c.document_id = ANY(CAST(:doc_ids AS uuid[]))"
+            params["doc_ids"] = list(document_ids)
         sql = text(
-            """
+            f"""
             SELECT c.id AS chunk_id, c.document_id, d.title, c.page, c.content,
                    1 - (c.embedding <=> CAST(:q AS vector)) AS score
             FROM app.document_chunks c
             JOIN app.documents d ON d.id = c.document_id
             WHERE c.user_id = :uid AND c.embedding IS NOT NULL
               AND 1 - (c.embedding <=> CAST(:q AS vector)) >= :min_score
-              AND (:doc_ids IS NULL OR c.document_id = ANY(:doc_ids))
+              {doc_filter}
             ORDER BY c.embedding <=> CAST(:q AS vector)
             LIMIT :k
             """
-        ).bindparams(bindparam("doc_ids", type_=None), bindparam("uid", type_=None))
-        params: dict[str, Any] = {
-            "q": vector_literal(query_vector),
-            "uid": user_id,
-            "min_score": min_score,
-            "doc_ids": document_ids,
-            "k": top_k,
-        }
-        # asyncpg needs a text[] cast for the optional array filter.
-        sql = text(sql.text.replace("ANY(:doc_ids)", "ANY(CAST(:doc_ids AS uuid[]))")).bindparams(
-            bindparam("doc_ids"), bindparam("uid")
         )
         rows = (await session.execute(sql, params)).mappings().all()
         return [
@@ -106,29 +107,23 @@ async def search_memory_vectors(
 ) -> list[dict[str, Any]]:
     is_pg = session.bind.dialect.name == "postgresql" if session.bind is not None else False
     if is_pg:
+        params = {"q": vector_literal(query_vector), "uid": user_id, "min_score": min_score, "k": top_k}
+        kind_filter = ""
+        if kinds:
+            kind_filter = "AND kind = ANY(CAST(:kinds AS text[]))"
+            params["kinds"] = list(kinds)
         sql = text(
-            """
+            f"""
             SELECT id, kind, content, 1 - (embedding <=> CAST(:q AS vector)) AS score
             FROM app.memories
             WHERE user_id = :uid AND embedding IS NOT NULL
               AND 1 - (embedding <=> CAST(:q AS vector)) >= :min_score
-              AND (:kinds IS NULL OR kind = ANY(CAST(:kinds AS text[])))
+              {kind_filter}
             ORDER BY embedding <=> CAST(:q AS vector)
             LIMIT :k
             """
-        ).bindparams(bindparam("uid"), bindparam("kinds"))
-        rows = (
-            await session.execute(
-                sql,
-                {
-                    "q": vector_literal(query_vector),
-                    "uid": user_id,
-                    "min_score": min_score,
-                    "kinds": kinds,
-                    "k": top_k,
-                },
-            )
-        ).mappings().all()
+        )
+        rows = (await session.execute(sql, params)).mappings().all()
         return [
             {"id": str(r["id"]), "kind": r["kind"], "content": r["content"], "score": float(r["score"])}
             for r in rows

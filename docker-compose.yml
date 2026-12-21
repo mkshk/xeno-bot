@@ -1,114 +1,161 @@
-version: '3.8'
+# Xeno - local AI platform stack.
+#
+#   ./xeno.sh init         # once: .env with generated secrets + data dirs
+#   ./xeno.sh up           # build + start everything
+#   ./xeno.sh models all   # pull Ollama models + download ComfyUI weights
+#
+# All state lives under ${XENO_DATA_DIR} (bind mounts, no named volumes), so
+# the stack can be rebuilt, renamed or moved without losing data:
+#
+#   postgres/            PostgreSQL 16 + pgvector cluster
+#   ollama/              Ollama keys + models (models/blobs, models/manifests)
+#   comfyui/models/      diffusion weights (checkpoints, diffusion_models, ...)
+#   comfyui/{input,output,temp,user}
+#   seaweedfs/           object store (users' files, generated media)
+#   ocr/{paddlex,hf}     PaddleOCR-VL weights cache
+#
+# Only the API is meant to be reached by users. The other ports are bound to
+# 127.0.0.1 for debugging and can be moved with the *_PORT variables.
+
+name: xeno
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-gpu: &gpu
+  resources:
+    reservations:
+      devices:
+        - driver: nvidia
+          count: all
+          capabilities: [gpu]
 
 services:
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: ai-postgres
+    container_name: xeno-postgres
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_DB: ai_server
       POSTGRES_USER: ai_admin
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-7954fecce4024a0513417871042c07d65689454c69ac7c9ceb017fae863470f3}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./xeno.sh init to create .env}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ${XENO_DATA_DIR:?run ./xeno.sh init to create .env}/postgres:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5432:5432"
-    networks:
-      - ai-network
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    networks: [xeno-net]
+    shm_size: 256mb
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ai_admin -d ai_server"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 20s
 
   ollama:
-    image: ollama/ollama:latest
-    container_name: ai-ollama
-    runtime: nvidia
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    container_name: xeno-ollama
     restart: unless-stopped
-    volumes:
-      - ollama_data:/root/.ollama
-      - /home/xeno/ai-data/ollama/models:/root/.ollama/models
-    ports:
-      - "127.0.0.1:11434:11434"
-    networks:
-      - ai-network
+    logging: *default-logging
+    deploy: *gpu
     environment:
-      - OLLAMA_HOST=0.0.0.0
-      - OLLAMA_ORIGINS=*
+      OLLAMA_HOST: 0.0.0.0:11434
+      # One model resident at a time on an 8 GB card; the API's GPU scheduler
+      # unloads it before ComfyUI jobs.
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: q8_0
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
+    volumes:
+      - ${XENO_DATA_DIR}/ollama:/root/.ollama
+    ports:
+      - "127.0.0.1:${OLLAMA_PORT:-11434}:11434"
+    networks: [xeno-net]
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      # The ollama image ships no curl/wget; the CLI talks to the local server.
+      test: ["CMD", "ollama", "list"]
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 40s
+      start_period: 30s
 
   comfyui:
     build:
       context: .
       dockerfile: docker/comfyui/Dockerfile
-    container_name: ai-comfyui
-    runtime: nvidia
+    image: xeno/comfyui:latest
+    container_name: xeno-comfyui
     restart: unless-stopped
-    volumes:
-      - comfyui_models:/app/ComfyUI/models
-      - comfyui_output:/data/output
-      - comfyui_input:/data/input
-      - comfyui_temp:/data/temp
-      - comfyui_user:/app/ComfyUI/user
-    ports:
-      - "127.0.0.1:8188:8188"
-    networks:
-      - ai-network
+    logging: *default-logging
+    deploy: *gpu
     environment:
-      - COMFYUI_HOST=0.0.0.0
-      - COMFYUI_PORT=8188
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+      COMFYUI_EXTRA_ARGS: ${COMFYUI_EXTRA_ARGS:-}
+    volumes:
+      - ${XENO_DATA_DIR}/comfyui/models:/app/ComfyUI/models
+      - ${XENO_DATA_DIR}/comfyui/input:/data/input
+      - ${XENO_DATA_DIR}/comfyui/output:/data/output
+      - ${XENO_DATA_DIR}/comfyui/temp:/data/temp
+      - ${XENO_DATA_DIR}/comfyui/user:/app/ComfyUI/user
+    ports:
+      - "127.0.0.1:${COMFYUI_PORT:-8188}:8188"
+    networks: [xeno-net]
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8188/system_stats"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8188/system_stats"]
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 60s
+      start_period: 90s
 
-
-  seaweedfs-s3:
+  seaweedfs:
     image: chrislusf/seaweedfs:3.80
-    container_name: ai-seaweedfs
+    container_name: xeno-seaweedfs
     restart: unless-stopped
-    command: server -dir=/data -s3 -s3.port=8333 -s3.filerDir=/data/filer
+    logging: *default-logging
+    entrypoint: ["/bin/sh", "/xeno/seaweedfs-entrypoint.sh"]
     environment:
-      - AWS_ACCESS_KEY_ID=xeno
-      - AWS_SECRET_ACCESS_KEY=xeno-secret-key
-      - AWS_REGION=us-east-1
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?run ./xeno.sh init to create .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?run ./xeno.sh init to create .env}
     volumes:
-      - seaweedfs_data:/data
+      - ./docker/seaweedfs/entrypoint.sh:/xeno/seaweedfs-entrypoint.sh:ro
+      - ${XENO_DATA_DIR}/seaweedfs:/data
     ports:
-      - "127.0.0.1:8333:8333"
+      - "127.0.0.1:${S3_PORT:-8333}:8333"
     networks:
-      - ai-network
+      xeno-net:
+        # The API's default S3 endpoint is http://seaweedfs-s3:8333.
+        aliases: [seaweedfs-s3]
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/status || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status && wget -q -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/'"]
       interval: 15s
       timeout: 5s
-      retries: 5
+      retries: 10
       start_period: 20s
 
   ocr:
     build:
       context: .
       dockerfile: docker/ocr/Dockerfile
-    container_name: ai-ocr
+    image: xeno/ocr:latest
+    container_name: xeno-ocr
     restart: unless-stopped
+    logging: *default-logging
     environment:
-      - PADDLEOCR_VL_MODEL=PaddlePaddle/PaddleOCR-VL-1.6
-      - PADDLEOCR_VL_PIPELINE_VERSION=v1.6
-      - OCR_MAX_UPLOAD_MB=50
+      PADDLEOCR_VL_MODEL: PaddlePaddle/PaddleOCR-VL-1.6
+      PADDLEOCR_VL_PIPELINE_VERSION: v1.6
+      OCR_MAX_UPLOAD_MB: "50"
+      HF_TOKEN: ${HF_TOKEN:-}
     volumes:
-      - ocr_models:/root/.paddlex
+      - ${XENO_DATA_DIR}/ocr/paddlex:/root/.paddlex
+      - ${XENO_DATA_DIR}/ocr/hf:/root/.cache/huggingface
     ports:
-      - "127.0.0.1:8100:8100"
-    networks:
-      - ai-network
+      - "127.0.0.1:${OCR_PORT:-8100}:8100"
+    networks: [xeno-net]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8100/health"]
       interval: 30s
@@ -120,65 +167,73 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: ai-api
-    runtime: nvidia
+    image: xeno/api:latest
+    container_name: xeno-api
     restart: unless-stopped
-    volumes:
-      - ./app:/app/app
-      - ./config:/app/config
-      - ./migrations:/app/migrations
-      - ./alembic.ini:/app/alembic.ini
-    ports:
-      - "127.0.0.1:8000:8000"
-    networks:
-      - ai-network
+    logging: *default-logging
+    # GPU access is only used for NVML telemetry (VRAM/utilisation readings);
+    # the API never loads model weights.
+    deploy: *gpu
     environment:
-      - DATABASE_URL=postgresql+asyncpg://ai_admin:${POSTGRES_PASSWORD:-7954fecce4024a0513417871042c07d65689454c69ac7c9ceb017fae863470f3}@postgres:5432/ai_server
-      - JWT_SECRET=${JWT_SECRET:-change-me-in-env}
-      - OLLAMA_BASE_URL=http://ollama:11434
-      - COMFYUI_BASE_URL=http://comfyui:8188
-      - S3_ENDPOINT_URL=http://seaweedfs-s3:8333
-      - OCR_SERVICE_URL=http://ocr:8100
-      - APP_ENV=production
+      DATABASE_URL: postgresql+asyncpg://ai_admin:${POSTGRES_PASSWORD}@postgres:5432/ai_server
+      JWT_SECRET: ${JWT_SECRET:?run ./xeno.sh init to create .env}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      OLLAMA_BASE_URL: http://ollama:11434
+      COMFYUI_BASE_URL: http://comfyui:8188
+      S3_ENDPOINT_URL: http://seaweedfs:8333
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      OCR_SERVICE_URL: http://ocr:8100
+      APP_ENV: production
+      NVIDIA_DRIVER_CAPABILITIES: utility
+    ports:
+      - "${XENO_BIND:-127.0.0.1}:${XENO_PORT:-8000}:8000"
+    networks: [xeno-net]
     depends_on:
       postgres:
         condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
       ollama:
         condition: service_healthy
+      # ComfyUI and OCR load lazily and the API degrades cleanly while they
+      # warm up, so they must not block the chat UI from coming online.
       comfyui:
-        condition: service_healthy
-      seaweedfs-s3:
-        condition: service_healthy
+        condition: service_started
       ocr:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
       interval: 30s
       timeout: 10s
       retries: 5
       start_period: 30s
 
-networks:
-  ai-network:
-    driver: bridge
-    name: ai-network
+  # ---------- one-shot provisioning (./xeno.sh models ...) ----------
+  ollama-models:
+    image: xeno/api:latest
+    profiles: [setup]
+    restart: "no"
+    entrypoint: ["python", "-m", "app.setup_models", "ollama"]
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+    networks: [xeno-net]
+    depends_on:
+      ollama:
+        condition: service_healthy
 
-volumes:
-  postgres_data:
-    name: ai-postgres-data
-  ollama_data:
-    name: ai-ollama-data
-  comfyui_models:
-    name: ai-comfyui-models
-  comfyui_output:
-    name: ai-comfyui-output
-  comfyui_input:
-    name: ai-comfyui-input
-  comfyui_temp:
-    name: ai-comfyui-temp
-  comfyui_user:
-    name: ai-comfyui-user
-  seaweedfs_data:
-    name: ai-seaweedfs-data
-  ocr_models:
-    name: ai-ocr-models
+  comfyui-models:
+    image: python:3.12-slim
+    profiles: [setup]
+    restart: "no"
+    entrypoint: ["python", "/xeno/download_models.py", "--manifest", "/xeno/comfyui_models.yaml", "--models-dir", "/models"]
+    environment:
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ./docker/comfyui/download_models.py:/xeno/download_models.py:ro
+      - ./config/comfyui_models.yaml:/xeno/comfyui_models.yaml:ro
+      - ${XENO_DATA_DIR}/comfyui/models:/models
+
+networks:
+  xeno-net:
+    name: xeno-net

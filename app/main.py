@@ -16,9 +16,9 @@ from app.api.generation_routes import images_router, jobs_router, videos_router
 from app.api.memories import router as memories_router
 from app.api.models import router as models_router
 from app.api.system import router as system_router
-from app.core.config import settings
+from app.core.config import production_config_errors, settings
 from app.core.runtime import Runtime, get_runtime
-from app.db.connection import async_session_maker, ensure_gpu_lock_row, init_db
+from app.db.connection import async_session_maker, ensure_gpu_lock_row, init_db, schema_drift
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("xeno")
@@ -27,10 +27,20 @@ logger = logging.getLogger("xeno")
 def create_app(runtime: Runtime | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        problems = production_config_errors(settings)
+        if problems:
+            raise RuntimeError("Refusing to start in production: " + " ".join(problems))
         active_runtime = runtime or get_runtime()
         app.state.runtime = active_runtime
         if settings.app_env == "development" or settings.is_sqlite:
             await init_db()
+        drift = await schema_drift()
+        if drift:
+            raise RuntimeError(
+                "Database schema does not match the application (likely tables from an older version): "
+                + "; ".join(drift[:10])
+                + ". Back up and reset with: ./xeno.sh backup && ./xeno.sh reset-db"
+            )
         async with async_session_maker() as session:
             await ensure_gpu_lock_row(session)
         await active_runtime.scheduler.reap_expired()

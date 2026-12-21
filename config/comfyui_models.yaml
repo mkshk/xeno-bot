@@ -1,10 +1,10 @@
-# Model files pulled into the ComfyUI models volume by docker/comfyui/download_models.py.
+# Model files pulled into $XENO_DATA_DIR/comfyui/models by docker/comfyui/download_models.py.
 # `target` is relative to ComfyUI/models/. Filenames must match config/models.yaml.
 # Hugging Face repos are public; set HF_TOKEN if a repo rate-limits anonymous downloads.
 models:
-  - target: checkpoints/v1-5-pruned-emaonly-fp16.safetensors
-    url: https://huggingface.co/Comfy-Org/stable-diffusion-v1-5-archive/resolve/main/v1-5-pruned-emaonly-fp16.safetensors
-    size_mb: 2133
+  - target: checkpoints/v1-5-pruned-emaonly.safetensors
+    url: https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors
+    size_mb: 4068
   - target: checkpoints/epiCRealism.safetensors
     url: https://huggingface.co/emilianJR/epiCRealism/resolve/main/epiCRealism.safetensors
     size_mb: 2133

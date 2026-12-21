@@ -1,0 +1,13 @@
+# Development override: live-reload the API from the working tree.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# (or ./xeno.sh up --dev)
+services:
+  api:
+    environment:
+      APP_ENV: development
+    volumes:
+      - ./app:/app/app
+      - ./config:/app/config
+      - ./frontend:/app/frontend
+      - ./migrations:/app/migrations
+    entrypoint: ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]

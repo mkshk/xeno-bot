@@ -4,44 +4,77 @@ A fully local, self-hosted AI platform for chat, vision, image generation, video
 
 ## Quick Start
 
-### Docker Compose (Production)
+Requirements: Docker Desktop (WSL 2 backend, with WSL integration enabled for this distro) or Docker Engine with the NVIDIA Container Toolkit, plus an NVIDIA driver that supports CUDA 13 (the ComfyUI image is built on `pytorch:2.11.0-cuda13.0`).
 
 ```bash
-# Start all services
-./start.sh
-
-# Stop all services
-./stop.sh
-
-# View logs
-docker-compose logs -f
+./xeno.sh init          # .env with random secrets, data dirs under ~/ai-data
+./xeno.sh up            # build + start; waits until the API is healthy
+./xeno.sh models all    # pull Ollama models + download ComfyUI weights (~60 GB)
 ```
 
-The API container runs `alembic upgrade head` before starting (`docker/api-entrypoint.sh`), so the database schema is created automatically. The first start also builds the ComfyUI, OCR and API images and downloads the PaddleOCR-VL-1.6 models into the `ocr_models` volume; expect the OCR service to take a while to become healthy. The ComfyUI image clones upstream ComfyUI at the tag pinned in `docker/comfyui/Dockerfile` (currently `v0.49.0`) — no ComfyUI or LTX-Video source is vendored in this repository.
+Open http://127.0.0.1:8000 and create your account. Other commands:
 
-`start.sh` copies `.env.example` to `.env` if it does not exist. Set `POSTGRES_PASSWORD` and `JWT_SECRET` there (and any other overrides) before first start. Compose composes `DATABASE_URL` from `POSTGRES_PASSWORD`.
+| Command | What it does |
+|---|---|
+| `./xeno.sh status` | containers + health, GPU usage, data-dir sizes |
+| `./xeno.sh logs [service]` | follow logs |
+| `./xeno.sh models ollama --only qwen3:8b,bge-m3` | pull only some Ollama models |
+| `./xeno.sh models comfyui --only wan2.2` | download only matching ComfyUI files |
+| `./xeno.sh backup` | `pg_dump` to `$XENO_DATA_DIR/backups` (keeps 14) |
+| `./xeno.sh reset-db` | back up, then recreate the app schema (asks first) |
+| `./xeno.sh update` | back up, `git pull`, rebuild, restart |
+| `./xeno.sh up --dev` | API with live reload from the working tree (`docker-compose.dev.yml`) |
+| `./xeno.sh down` | stop everything; data is kept |
 
-To pull every Ollama model listed in `config/models.yaml`:
+`start.sh` / `stop.sh` still work and call `xeno.sh up` / `xeno.sh down`.
+
+The API container runs `alembic upgrade head` before starting and then refuses to start if the database has tables that do not match the models (left over from an older version), with instructions instead of failing on the first request. In `APP_ENV=production` it also refuses to start with a placeholder or short `JWT_SECRET`.
+
+### Where data lives
+
+Everything stateful is a bind mount under one directory, `XENO_DATA_DIR` in `.env` (default `~/ai-data`). There are no named Docker volumes, so rebuilding images, renaming the project or `docker compose down` never loses data, and the directory can be backed up or moved as a whole.
+
+```
+~/ai-data/
+├── postgres/            PostgreSQL 16 + pgvector cluster
+├── ollama/              Ollama keys + models (models/blobs, models/manifests)
+├── comfyui/models/      checkpoints/, diffusion_models/, text_encoders/, vae/ ...
+├── comfyui/{input,output,temp,user}
+├── seaweedfs/           object store: uploads and generated media (bucket xeno-files)
+├── ocr/{paddlex,hf}     PaddleOCR-VL-1.6 weights (downloaded on first parse)
+└── backups/             ./xeno.sh backup dumps
+```
+
+`./xeno.sh init` also adopts weights from an old `./ComfyUI/models` checkout: it moves them into `comfyui/models/` and resolves symlinks into `~/.cache/huggingface` (containers cannot follow those) by hard-linking the real file.
+
+### Models
+
+`config/models.yaml` is the single source of truth. `./xeno.sh models ollama` pulls every Ollama tag it references through the running Ollama server (`python -m app.setup_models ollama`), and `./xeno.sh models comfyui` downloads the files in `config/comfyui_models.yaml` into `comfyui/models/`, skipping files that already exist and resuming partial downloads. `python -m app.setup_models check` (also a test) fails if a ComfyUI model in the registry has no download entry.
+
+### Local development without Docker
 
 ```bash
-docker compose -f docker-compose.ollama.yml run --rm ollama-init
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+APP_ENV=development uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### Local Development (WSL)
+## Hosting on an always-on laptop
 
-```bash
-# Activate virtual environment
-source .venv/bin/activate
+The stack is built to come back by itself: every service has `restart: unless-stopped`, a healthcheck that uses a binary present in its image, and rotated logs (3 × 10 MB). What is left is making sure the machine and Docker stay up:
 
-# Start FastAPI
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
+1. **Docker Desktop**: Settings → General → *Start Docker Desktop when you sign in*; Settings → Resources → WSL integration → enable this distro (the bind mounts point into it). Enable Windows auto sign-in, or start Docker Desktop from Task Scheduler at boot, so containers return after a reboot without a login.
+2. **Power**: Windows power settings → when plugged in, *never* sleep, and lid close → *Do nothing*.
+3. **Memory**: Docker Desktop's VM gets WSL's memory limit (half of host RAM by default; this machine currently sees ~14.6 GiB). Wan 2.2 5B offloads weights to system RAM, so raise it in `%UserProfile%\.wslconfig` if the laptop has room, e.g. `[wsl2]` / `memory=24GB`, then `wsl --shutdown`.
+4. **Reaching it from other devices**: set `XENO_BIND=0.0.0.0` in `.env` and run `./xeno.sh up`; Docker Desktop publishes port 8000 on the Windows host, so allow inbound TCP 8000 for *Private* networks in Windows Firewall. Only the API is published this way. Postgres, Ollama, ComfyUI, S3 and OCR stay on `127.0.0.1`. For access from outside your LAN use a tunnel (Tailscale, Cloudflare Tunnel) rather than router port-forwarding.
+5. **Sign-ups**: after creating your accounts set `ALLOW_REGISTRATION=false`; only the very first account can then be created on an empty database.
+6. **Backups**: WSL has systemd enabled, so a cron entry works: `0 3 * * * /home/xeno/ai-server/xeno.sh backup`. Copy `~/ai-data/backups` (and ideally `~/ai-data/seaweedfs`) off the laptop periodically.
 
 ## Architecture
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│                     Docker Compose Stack (ai-network)         │
+│                 Docker Compose project "xeno" (xeno-net)      │
 ├──────────────┬──────────────┬──────────────┬─────────────────┤
 │ PostgreSQL   │ Ollama       │ ComfyUI      │ API (FastAPI)   │
 │ :5432        │ :11434       │ :8188        │ :8000           │
@@ -50,27 +83,27 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 │ - RAG chunks │ - embeddings │ - Wan / LTX  │ - LangGraph     │
 │              │              │   video      │ - GPU scheduler │
 ├──────────────┼──────────────┼──────────────┴─────────────────┤
-│ SeaweedFS S3 │ OCR service  │ Named volumes: comfyui_models, │
-│ :8333        │ :8100        │ ocr_models, seaweedfs_data,    │
-│ - file store │ - PaddleOCR- │ ai-ollama-data                 │
-│   (xeno-files)│   VL-1.6    │                                │
+│ SeaweedFS S3 │ OCR service  │ All state: bind mounts under   │
+│ :8333        │ :8100        │ $XENO_DATA_DIR (see above)     │
+│ - file store │ - PaddleOCR- │                                │
+│  (xeno-files)│   VL-1.6     │                                │
 └──────────────┴──────────────┴────────────────────────────────┘
 ```
 
-All services communicate over the `ai-network` bridge network; host ports are bound to `127.0.0.1`. The API also serves the bundled frontend at `/` (static assets under `/static`).
+All services talk over the `xeno-net` bridge network. The API also serves the bundled frontend at `/` (static assets under `/static`).
 
 ## Services
 
 | Service | Port | Description |
 |---------|------|-------------|
 | PostgreSQL | 5432 | `pgvector/pgvector:pg16`; users, conversations, memories, documents, chunks, jobs and GPU lock state |
-| Ollama | 11434 | Chat LLMs, vision models and embeddings |
-| ComfyUI | 8188 | Image and video generation via workflow JSON in `config/workflows/`; built from `docker/comfyui/Dockerfile` (upstream ComfyUI `v0.49.0`) |
-| SeaweedFS S3 | 8333 | Local S3-compatible object storage (`xeno-files` bucket) for uploads and generated outputs |
-| OCR | 8100 | PaddleOCR-VL-1.6 document parsing service (`/health`, `/parse`), built from `docker/ocr/Dockerfile` |
-| FastAPI (API) | 8000 | Main API, auth, LangGraph agent, GPU scheduler, frontend and `/docs` |
+| Ollama | 11434 | Chat LLMs, vision models and embeddings; one model resident at a time (`OLLAMA_MAX_LOADED_MODELS=1`) |
+| ComfyUI | 8188 | Headless image/video engine (no GUI) driven by workflow JSON in `config/workflows/`; upstream ComfyUI `v0.49.0` on torch 2.11 / CUDA 13. Extra flags via `COMFYUI_EXTRA_ARGS` (e.g. `--lowvram`) |
+| SeaweedFS S3 | 8333 | Local S3-compatible object storage (`xeno-files` bucket); credentials come from `.env` |
+| OCR | 8100 | PaddleOCR-VL-1.6 document parsing (`/health`, `/parse`) on CPU, so it never competes for VRAM |
+| FastAPI (API) | 8000 | Main API, auth, LangGraph agent, GPU scheduler, frontend and `/docs`; image is ~0.5 GB (no torch) |
 
-The API waits for PostgreSQL, Ollama, ComfyUI, SeaweedFS and OCR to be healthy before starting.
+The API waits for PostgreSQL, SeaweedFS and Ollama to be healthy. ComfyUI and OCR only need to have started: they load lazily and the API reports them in `/api/system/status` while they warm up. Host ports other than the API's are bound to `127.0.0.1` and can be moved with `POSTGRES_PORT`, `OLLAMA_PORT`, `COMFYUI_PORT`, `S3_PORT` and `OCR_PORT` if something else on the laptop uses them.
 
 ## API Endpoints
 
@@ -150,7 +183,7 @@ All tables live in the `app` schema of the `ai_server` database and are created 
 ## Resource Management
 
 GPU memory: 8 GB VRAM (RTX 3070)
-System RAM: ~14 GiB available
+System RAM: ~14 GiB visible to Docker by default (see *Hosting* → Memory)
 
 A database-backed GPU lock (`gpu_lock`) ensures only one GPU-heavy task runs at a time. Long tasks such as video generation hold the lock for their duration, so new chat or generation requests wait or are rejected until it is released. Models are loaded sequentially to avoid OOM errors.
 
@@ -165,6 +198,7 @@ xeno-bot/
 │   ├── db/              # Database models and connection
 │   ├── models/          # Model registry loader
 │   ├── prompts/         # System and task prompts
+│   ├── setup_models.py  # Model provisioning CLI (Ollama pulls, manifest check)
 │   └── services/        # LLM, ComfyUI, storage, OCR, ingest, retrieval, memory, GPU scheduler
 ├── config/
 │   ├── models.yaml      # Model registry
@@ -172,17 +206,18 @@ xeno-bot/
 │   └── workflows/       # ComfyUI workflow JSON
 ├── docker/
 │   ├── api-entrypoint.sh
-│   ├── comfyui/         # Headless ComfyUI image (clones upstream ComfyUI at pinned tag)
-│   └── ocr/             # PaddleOCR-VL service image
+│   ├── comfyui/         # Headless ComfyUI image + model downloader
+│   ├── ocr/             # PaddleOCR-VL service image
+│   └── seaweedfs/       # SeaweedFS entrypoint (renders S3 credentials from env)
 ├── frontend/            # Bundled web UI (vanilla JS)
 ├── services/ocr/        # PaddleOCR-VL FastAPI service
 ├── migrations/          # Alembic migrations
 ├── tests/               # Pytest suite
-├── docker-compose.yml   # Main stack orchestration
-├── docker-compose.ollama.yml  # One-shot Ollama model pull helper
+├── docker-compose.yml   # The whole stack (+ `setup` profile: model provisioning)
+├── docker-compose.dev.yml  # Live-reload override for the API
 ├── Dockerfile           # API container
-├── start.sh             # Start script
-└── stop.sh              # Stop script
+├── xeno.sh              # init / up / down / status / logs / models / backup / update
+├── start.sh, stop.sh    # Wrappers around xeno.sh
 ```
 
 ## Development
@@ -191,6 +226,14 @@ xeno-bot/
 
 ```bash
 .venv/bin/python -m pytest -q
+```
+
+The suite runs on SQLite and needs no services. `tests/test_stack.py` statically checks the compose stack (healthchecks, bind mounts, secrets, Dockerfiles, requirements vs. imports, registry vs. download manifest) and runs `docker compose config` when Docker is installed. `tests/test_postgres.py` exercises the raw pgvector SQL against a real database and is skipped unless you point it at one:
+
+```bash
+docker exec xeno-postgres createdb -U ai_admin xeno_test
+XENO_TEST_DATABASE_URL="postgresql+asyncpg://ai_admin:$(grep ^POSTGRES_PASSWORD= .env | cut -d= -f2-)@127.0.0.1:5432/xeno_test" \
+  .venv/bin/python -m pytest -q tests/test_postgres.py
 ```
 
 ### Adding a New Model
@@ -209,7 +252,8 @@ xeno-bot/
 
 - GPU: NVIDIA GeForce RTX 3070 (8 GB VRAM)
 - RAM: 16 GB recommended
-- Storage: 50 GB+ for models
+- Storage: ~80 GB for all registered models (Ollama ~35 GB, ComfyUI ~45 GB) plus your files
+- NVIDIA driver with CUDA 13 support
 
 ## License
 
