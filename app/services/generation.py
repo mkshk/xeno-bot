@@ -288,7 +288,13 @@ class GenerationService:
             await session.commit()
         task_id = lease.task_id if lease else str(job_id)
         try:
-            if lease is None and acquire_lock:
+            if lease is not None:
+                # A lease handed in by the API route must be heartbeated for the
+                # whole run; otherwise it expires after gpu_lock_ttl_s and another
+                # task can grab the GPU mid-video. hold() also releases it.
+                async with self.scheduler.hold(lease):
+                    return await self._finish_job(job_id, image_bytes, image_content_type)
+            if acquire_lock:
                 async with self.scheduler.lease(task_id, job.kind, f"{job.kind} generation ({job.model_id})", owner="jobs"):
                     return await self._finish_job(job_id, image_bytes, image_content_type)
             return await self._finish_job(job_id, image_bytes, image_content_type)
@@ -309,7 +315,8 @@ class GenerationService:
                     await session.commit()
             return await self._get(job_id)
         finally:
-            if lease is not None:
+            # Safety net if hold() was never entered (e.g. cancelled before it).
+            if lease is not None and not lease.released:
                 await self.scheduler.release(lease.task_id)
 
     async def _finish_job(self, job_id: UUID, image_bytes: bytes | None, image_content_type: str | None) -> Optional[GenerationJob]:
