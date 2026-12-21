@@ -210,6 +210,14 @@ $("image-model").addEventListener("change", () => updateGalleryDefaults("image")
 $("video-model").addEventListener("change", () => updateGalleryDefaults("video"));
 
 /* ---------------- GPU status ---------------- */
+function formatElapsed(isoStart) {
+  if (!isoStart) return "";
+  const secs = Math.max(0, Math.round((Date.now() - new Date(isoStart).getTime()) / 1000));
+  if (!Number.isFinite(secs)) return "";
+  const m = Math.floor(secs / 60), sRem = secs % 60;
+  return m ? `${m}m ${sRem}s` : `${sRem}s`;
+}
+
 async function refreshGpu() {
   try {
     const status = await api("/api/system/gpu");
@@ -218,8 +226,9 @@ async function refreshGpu() {
     const banner = $("gpu-banner");
     if (status.locked) {
       pill.className = "gpu-pill busy";
-      pill.textContent = `GPU: ${status.label || status.kind || "busy"}`;
-      $("gpu-banner-text").textContent = `GPU is busy with ${status.label || status.kind}. Wait for it to finish before sending another task.`;
+      const elapsed = formatElapsed(status.acquired_at);
+      pill.textContent = `GPU: ${status.label || status.kind || "busy"}${elapsed ? ` · ${elapsed}` : ""}`;
+      $("gpu-banner-text").textContent = `GPU is busy with ${status.label || status.kind}${elapsed ? ` (running ${elapsed})` : ""}. Wait for it to finish before sending another task.`;
       banner.hidden = false;
     } else {
       pill.className = "gpu-pill idle";
