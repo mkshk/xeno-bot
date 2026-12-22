@@ -1,0 +1,38 @@
+// Parallel: fetch independent inputs concurrently, then merge.
+workflow compare_sources {
+  description: "Read two files at once and report whether they match"
+
+  input {
+    left: Path
+    right: Path
+  }
+
+  permissions: read_only
+
+  parallel {
+    step a {
+      use filesystem.read
+      path: input.left
+      timeout: 10s
+    }
+    step b {
+      use filesystem.read
+      path: input.right
+      timeout: 10s
+    }
+  }
+
+  step digests {
+    use data.hash
+    values: [a.content, b.content]
+    after: [a, b]
+  }
+
+  verify consistent {
+    expect len(digests) == 2
+  }
+
+  output {
+    same: Bool = digests[0] == digests[1]
+  }
+}

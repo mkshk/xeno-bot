@@ -1,0 +1,49 @@
+// Sequential: scan a folder, read each document, write a combined report.
+workflow summarize_documents {
+  description: "Read every text document in a folder and write a combined report"
+
+  input {
+    directory: Path
+    pattern: String = "*.txt"
+    report: Path = "report.md"
+  }
+
+  permissions {
+    filesystem.read: [input.directory]
+    filesystem.write: [input.report]
+  }
+
+  step files {
+    use filesystem.scan@1
+    path: input.directory
+    pattern: input.pattern
+    verify {
+      expect len(files) > 0, "no documents matched ${input.pattern}"
+    }
+  }
+
+  for each file in files limit 100 {
+    step text {
+      use document.extract_text
+      path: file.path
+      timeout: 30s
+      retry { attempts: 3, backoff: exponential, delay: 1s }
+    }
+  }
+
+  let body = join(text, "\n\n---\n\n")
+
+  step saved {
+    use filesystem.write
+    path: input.report
+    content: "# Report (${len(files)} files)\n\n${body}"
+    verify {
+      check filesystem.exists { path: input.report } expect result == true
+    }
+  }
+
+  output {
+    report = saved.path
+    count: Int = len(files)
+  }
+}

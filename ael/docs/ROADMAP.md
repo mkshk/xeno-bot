@@ -1,0 +1,70 @@
+# AEL roadmap
+
+AEL ships as a series of small pull requests. Each one leaves the tree working and
+tested, and each one is useful by itself. This file is the plan. It is updated as
+PRs land, so the **Status** column is the source of truth for what is implemented.
+
+| PR | Scope | Status |
+|----|-------|--------|
+| 1 | Design docs, lexer, parser, typed AST, diagnostics, `ael check` (syntax only), `ael ast` | **this PR** |
+| 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | planned |
+| 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | planned |
+| 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | planned |
+| 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | planned. **v0.1 acceptance criteria met here** |
+| 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | planned |
+| 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector index | planned |
+| 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-AST fallback and an eval set | planned |
+| 9 | Agents: deterministic and model-backed, sub-workflows, budgets, permission intersection | planned |
+| 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | planned |
+| 11 | Optional Playwright browser, directory watch and ingestion, MCP capability bridge | planned |
+| later | LSP and syntax highlighting, Xeno integration (run workflows from chat) | idea |
+
+The v0.1 acceptance criteria are:
+
+- A hand-written `.ael` file with inputs, capability calls, data passing, dependencies, conditionals, failure handling and verification.
+- The CLI commands check, compile, ir, plan and run.
+- Three end-to-end examples: sequential, conditional and parallel.
+- At least one real local capability.
+- A green test suite.
+
+PR 5 completes all of these. PRs 6–11 build on that release.
+
+## Research behind the design
+
+| Finding | Source | Consequence for AEL |
+|---|---|---|
+| Open models write executable code actions better than JSON tool calls, by up to 20 points of success rate. Loops and variables help. | CodeAct, Wang et al. 2024, <https://arxiv.org/abs/2402.01030> | The planner writes a small language, not JSON. That language stays **declarative and bounded**, so it can be validated before anything runs, unlike CodeAct's raw Python. |
+| Code-style actions are more reliable when they are wrapped in structured output and parsed strictly. | Hugging Face, "Structured CodeAgent", <https://huggingface.co/blog/structured-codeagent> | Strict parser and machine-readable diagnostics (`ael check --json`). The repair loop feeds errors back with spans and hints. |
+| llama.cpp supports GBNF grammars. **The Ollama build in this stack ignores a `grammar` field**: both the top-level field and the options variant were tested. Ollama does enforce a JSON Schema passed in `format`. | llama.cpp `grammars/README.md`; local test against `xeno-ollama` | Planner order: generate source, then compile, then repair (at most N rounds). If that fails, generate the **AST as JSON** under a JSON Schema and pretty-print it back to source. Grammar-constrained decoding is optional later, by calling llama-server directly. |
+| State machines with retriers matched in order, a default of 3 attempts, and errors that are never retried. | AWS Step Functions error handling, <https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html> | `retry { attempts, backoff, delay, max_delay, on: [error, timeout, verification] }`. Permission denials and validation errors are never retried. |
+| try/catch, structured errors (RFC 7807-like), retry policies in a declarative workflow DSL. | CNCF Serverless Workflow spec, <https://serverlessworkflow.io/> | Errors are typed records (`type`, `message`, `node`, `attempt`). Failure handling is `on_failure: continue`, combined with `failed(step)` and `error(step)` in expressions. |
+| Tool contracts use JSON Schema input and output plus behaviour hints: readOnly, destructive, idempotent, openWorld. | MCP tools spec, <https://modelcontextprotocol.io/specification/latest/server/tools> | Capabilities declare input and output types and an **effect class** (read / write / irreversible / external) plus `idempotent`. This maps one-to-one onto MCP annotations, so an MCP bridge (PR 11) is a thin adapter. |
+| A configuration language can be deterministic and hermetic: no unbounded loops, no recursion, no ambient I/O. | Starlark spec, <https://github.com/bazelbuild/starlark/blob/master/spec.md> | `for each` needs a bounded iterable and accepts a `limit`. There is no `while` and no recursion. Builtins are pure. All I/O goes through capabilities. |
+| Durable execution records an event history. Replay re-uses recorded activity results. | Temporal event history, <https://docs.temporal.io/encyclopedia/event-history> | Each node is checkpointed with its inputs hash and result. Resume re-uses successful nodes. Interrupted side effects are **not** re-run blindly: they go to `WAITING_FOR_APPROVAL` unless idempotent. |
+
+## Design decisions
+
+These are fixed for v0.1. Changing one needs a note here.
+
+- **Braces syntax.** Whitespace is insignificant. LLMs emit balanced braces more reliably than significant indentation.
+- **Steps are named by their output.** `step files { use filesystem.scan ... }` binds `files`. There is no separate `output:` key.
+- **Dataflow by default, source order for effects.** Read-only steps run as soon as their inputs are ready. Steps with effects run in source order unless they are inside `parallel { }`. `after: [a, b]` adds an explicit edge.
+- **Regions, not gotos.** `if` / `else`, `for each ... limit N [parallel K]` and `parallel` lower to nested regions in a DAG IR. A step inside a branch has type `T?` outside it. A step inside a loop is a `List<T>` outside it.
+- **Verification is part of the language.** It covers `verify { expect <expr>, "msg" }`, `check <cap> { args } expect <expr>` (inside a check, `result` is the capability's output) and standalone `verify name { }` nodes.
+- **Capabilities are data.** A manifest declares each one (name, version, input and output types, effect, idempotent, permissions, timeout), written in AEL type syntax (`List<File>`). Nothing in the compiler names a specific capability. `use cap@1` pins a major version.
+- **Permissions only shrink.** A workflow's `permissions` must be a subset of the trusted runtime policy. Sub-agents get the intersection. No source text can grant permissions.
+- **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
+- **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
+
+## PR 1 scope (this PR)
+
+- `docs/`: this roadmap, `ARCHITECTURE.md` and `LANGUAGE_SPEC.md`. Planned parts are marked as planned.
+- `src/ael/diagnostics.py`: spans, error codes, hints, rustc-style rendering and JSON output.
+- `src/ael/lexer.py`: tokens, durations, string interpolation, triple-quoted strings.
+- `src/ael/parser.py`: recursive descent with error recovery, so one run reports several errors.
+- `src/ael/ast.py`: typed dataclasses.
+- `src/ael/cli.py`: `ael check` (syntax only) and `ael ast`.
+- `examples/`: sequential, conditional and parallel workflows. They are **syntax-checked only** until PR 4 adds the runtime.
+- `tests/`: lexer, parser (including the error codes), CLI.
+
+Out of scope for PR 1 are name resolution, type checking, capability lookup and anything that executes. `ael check` therefore reports syntax errors only. An unknown capability passes until PR 2.

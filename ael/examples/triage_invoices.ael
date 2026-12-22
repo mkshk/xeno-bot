@@ -1,0 +1,53 @@
+// Conditional: extract invoice totals and route large ones for review.
+schema Invoice {
+  vendor: String
+  total: Float
+  currency: String = "USD"
+}
+
+workflow triage_invoices {
+  description: "Flag invoices above a threshold, file the rest"
+
+  input {
+    invoice: Path
+    threshold: Float = 1000.0
+  }
+
+  permissions {
+    filesystem.read: [input.invoice]
+    filesystem.write: ["./reviewed", "./filed"]
+  }
+
+  step text {
+    use document.extract_text
+    path: input.invoice
+  }
+
+  step data {
+    use data.extract
+    text: text.content
+    schema: Invoice
+    verify {
+      expect data.total >= 0, "an invoice total cannot be negative"
+    }
+  }
+
+  if data.total > input.threshold and data.currency == "USD" {
+    step flagged {
+      use filesystem.copy
+      from: input.invoice
+      to: "./reviewed/${data.vendor}.pdf"
+    }
+  } else {
+    step filed {
+      use filesystem.copy
+      from: input.invoice
+      to: "./filed/${data.vendor}.pdf"
+      on_failure: continue
+    }
+  }
+
+  output {
+    needs_review: Bool = data.total > input.threshold
+  }
+}
