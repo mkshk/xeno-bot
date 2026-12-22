@@ -123,6 +123,8 @@ not known until then. See SECURITY.md.
 | `vector.rank` | read | none |
 | `code.python` | read, resource `sandbox` | code.python |
 | `web.fetch` | read | web.fetch (`url`) |
+| `browser.fetch` | read, resource `browser` | web.browse (`url`) |
+| `mcp.<server>.<tool>` | from the policy, else `external` (see MCP.md) | mcp.<server> |
 
 Model-backed capabilities need no permission scope: they read nothing and
 write nothing outside the run. What gates them is the policy's `[models]`
@@ -148,17 +150,19 @@ a host and refuses private addresses. Its errors are `RobotsDisallowed`,
 5xx), `UnsupportedContent` and `FetchFailed`. Settings come from `[web]`. See
 SECURITY.md, "Web fetching".
 
-## Planned: MCP bridge (PR 11)
+`browser.fetch` renders a page in headless Chromium for pages that need
+JavaScript, and returns `BrowserPage {url, final_url, status, title, text,
+truncated, blocked, blocked_requests}`. It is optional
+(`pip install 'ael[browser]' && playwright install chromium`); without it the
+error is `BrowserUnavailable`. Its grants are the `web.browse` scope, which
+uses the same URL patterns as `web.fetch`, and every request the page makes
+must match them. See SECURITY.md, "The browser".
 
-The MCP tool annotations map directly onto these fields:
+## MCP tools
 
-| MCP annotation | AEL field |
-|---|---|
-| `inputSchema` | `input` |
-| `outputSchema` | `output` |
-| `readOnlyHint` | `effect: read` |
-| `destructiveHint` | `effect: irreversible` |
-| `idempotentHint` | `idempotent` |
-| `openWorldHint` | `effect: external` |
-
-A bridge can therefore generate manifests from an MCP server's tool list.
+`ael mcp sync` turns the tools of MCP servers configured in the policy into
+capabilities named `mcp.<server>.<tool>`. Each needs the scope `mcp.<server>`
+and returns `McpResult`. A contract may carry a `binding` object, data for its
+implementation (here the server, the tool, the argument names and a schema
+hash), which reaches the implementation as `ctx.contract["binding"]`. See
+MCP.md.

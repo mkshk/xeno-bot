@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ael"
-version = "0.6.0"
+version = "0.7.0"
 description = "AEL: a local-first language and runtime for agent workflows"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,6 +15,7 @@ dependencies = []  # the core uses the standard library only
 test = ["pytest>=8"]
 pdf = ["pypdf>=4"]
 postgres = ["psycopg[binary]>=3.1"]  # only for a Postgres run store; SQLite is built in
+browser = ["playwright>=1.45"]  # only for browser.fetch; then: playwright install chromium
 
 [project.scripts]
 ael = "ael.cli:main"

@@ -127,7 +127,7 @@ def test_html_becomes_text(site):
     page = get(site, "/a")
     assert page["title"] == "Cats" and page["status"] == 200 and page["content_type"] == "text/html"
     assert page["text"] == "Cats\n\nThey purr.\n\none\n\ntwo & three"
-    assert page["truncated"] is False and site.hits[-1][1] == "ael-runtime/0.6"
+    assert page["truncated"] is False and site.hits[-1][1] == web.USER_AGENT
 
 
 def test_plain_text_json_limits_and_errors(site):
@@ -269,4 +269,4 @@ def test_workflow_fetch_under_the_policy(site):
     assert r.ok, r.error
     assert r.outputs == {"title": "T", "text": "hello"}
     r = run_workflow(site, ["example.com"])  # the workflow asks for the URL, the policy does not grant it
-    assert r.error["type"] == "PermissionDenied" and site.hits.count(("/a", "ael-runtime/0.6")) == 1
+    assert r.error["type"] == "PermissionDenied" and site.hits.count(("/a", web.USER_AGENT)) == 1

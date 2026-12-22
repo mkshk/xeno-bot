@@ -15,9 +15,9 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector ranking | done (#11): v0.3 |
 | 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-outline fallback and an eval set | done (#12): v0.4 |
 | 9 | Agents: model-backed agents (deterministic ones and sub-workflows exist since PR 4), budgets, permission intersection, tool calls as checkpointed steps | done (#13): v0.5 |
-| 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | **this PR: v0.6** |
-| 11 | Optional Playwright browser, directory watch and ingestion, MCP capability bridge | planned |
-| later | LSP and syntax highlighting, Xeno integration (run workflows from chat) | idea |
+| 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | done (#14): v0.6 |
+| 11 | Optional Playwright browser, directory watch and ingestion, MCP capability bridge | **this PR: v0.7** |
+| later | LSP and syntax highlighting, Xeno integration (run workflows from chat), agent memory, MCP over HTTP | idea |
 
 The v0.1 acceptance criteria are:
 
@@ -59,7 +59,23 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 10 scope (this PR): v0.6
+## PR 11 scope (this PR): v0.7
+
+- **MCP bridge** (`src/ael/mcp.py`, docs/MCP.md):
+  - servers in the policy (`[mcp.servers.NAME]`, stdio only, a minimal environment);
+  - `ael mcp sync / list`: tools become capabilities `mcp.<server>.<tool>`, with types from their JSON Schema, the scope `mcp.<server>`, and effects from the policy (the server's annotations count only if trusted, otherwise `external`);
+  - input schemas pinned by hash (`McpContractChanged`);
+  - contracts can carry a `binding` for their implementation.
+  - Example: `examples/mcp/`, with a standard-library notes server.
+- **Directory watching** (`src/ael/watch.py`): `ael watch DIR FILE --file-input NAME`. It polls; a file is handled once it has settled, and each content once (by SHA-256). State is kept per watch, failed files are not retried until they change, and the directory must be granted.
+- **Browser** (`src/ael/browser.py`): an optional `browser.fetch` (`pip install 'ael[browser]'`) under the scope `web.browse`. Every request a page makes is gated by grant, method (GET/HEAD), private-address rule and robots.txt. Settings come from `[browser]`.
+- Fix: a contract input typed `Any?` is optional, as written. It was required, because `Any?` reduces to `Any`.
+
+Not verified in this PR: `browser.fetch` against a real Chromium. Playwright was not installed, and the tests drive the same code through a fake Playwright.
+
+Out of scope: MCP's HTTP transport, resources and prompts; filesystem events (inotify) instead of polling.
+
+## PR 10 scope: v0.6
 
 - `src/ael/sandbox.py` and the `code.python` capability:
   - a fresh container per call: no network, no mounts, a read-only root, `nobody`, all capabilities dropped;

@@ -1,0 +1,12 @@
+{
+  "manifest_version": 1,
+  "description": "Types shared by MCP tools. The tools themselves come from `ael mcp sync` (.ael/mcp/<server>.json).",
+  "types": {
+    "McpResult": {
+      "text": "String",
+      "structured": "Any?",
+      "content": "Any"
+    }
+  },
+  "capabilities": []
+}

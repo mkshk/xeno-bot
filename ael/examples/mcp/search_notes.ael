@@ -1,0 +1,13 @@
+// Search notes through an MCP server (notes_server.py, configured in ael.toml).
+// Run `ael mcp sync` first: it turns the server's tools into capabilities.
+
+workflow search_notes {
+  description: "Find the lines of the notes that mention a word"
+  input { word: String  limit: Int = 5 }
+  permissions { mcp.notes: ["*"] }
+
+  step files { use mcp.notes.list_notes }
+  step hits { use mcp.notes.search  query: input.word  max_results: input.limit }
+
+  output { files = files.structured  hits = hits.text }
+}

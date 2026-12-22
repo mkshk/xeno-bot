@@ -1,0 +1,33 @@
+{
+  "manifest_version": 1,
+  "description": "A headless browser for pages that need JavaScript. Optional: pip install 'ael[browser]' && playwright install chromium.",
+  "types": {
+    "BrowserPage": {
+      "url": "String",
+      "final_url": "String",
+      "status": "Int",
+      "title": "String?",
+      "text": "String",
+      "truncated": "Bool",
+      "blocked": "Int",
+      "blocked_requests": "List<String>"
+    }
+  },
+  "capabilities": [
+    {
+      "name": "browser.fetch",
+      "version": "1.0.0",
+      "description": "Render one http(s) page in headless Chromium and return its visible text. Every request the page makes must be a GET to a granted URL; others are blocked and counted. Prefer web.fetch when the page works without JavaScript.",
+      "input": {
+        "url": {"type": "String", "description": "an http or https URL covered by a web.browse grant"}
+      },
+      "output": "BrowserPage",
+      "effect": "read",
+      "idempotent": true,
+      "permissions": [{"scope": "web.browse", "target": "url"}],
+      "timeout": "2m",
+      "resources": ["browser"],
+      "implementation": "ael.capabilities.impl.browser:fetch"
+    }
+  ]
+}

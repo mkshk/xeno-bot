@@ -89,5 +89,6 @@ Implemented as described in [SECURITY.md](SECURITY.md). In short:
 - The trusted policy lives in `ael.toml`, outside the workflow. A workflow's `permissions` can only narrow it.
 - Effect classes `write`, `irreversible` and `external` can require approval by policy.
 - No capability executes code on the host. `code.python` runs only inside a fresh Docker container with no network, no host files, a read-only root and resource limits from the policy (`ael.sandbox`).
-- `web.fetch` (`ael.web`) obeys robots.txt, spaces out requests per host, refuses private addresses and checks every redirect against the grants.
+- `web.fetch` (`ael.web`) obeys robots.txt, spaces out requests per host, refuses private addresses and checks every redirect against the grants. `browser.fetch` (`ael.browser`) applies the same rules to every request a rendered page makes.
+- MCP tools (`ael.mcp`) become capabilities through synced manifests, pinned by schema hash; their effects are the operator's decision, not the server's claim.
 - LLM-generated source is untrusted input. It goes through the same checker as hand-written source and cannot raise its own permissions.

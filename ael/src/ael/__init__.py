@@ -10,5 +10,5 @@ from .parser import parse, parse_type
 from .checker import CheckResult, check, check_source
 from .capabilities import Registry
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __all__ = ["parse", "parse_type", "check", "check_source", "CheckResult", "Registry", "Diagnostic", "Diagnostics", "Severity", "Span", "render", "__version__"]

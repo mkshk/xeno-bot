@@ -64,6 +64,7 @@ class CapabilitySpec:
     resources: list[str] = field(default_factory=list)
     output_from_arg: str | None = None  # output type is the schema passed in this argument
     implementation: str | None = None  # "module:function"; bound by the runtime
+    binding: dict | None = None  # data for the implementation (e.g. the MCP server and tool); in ctx.contract
     source: str = ""
 
     @property
@@ -92,6 +93,7 @@ class CapabilitySpec:
             "timeout": f"{self.timeout_ms}ms" if self.timeout_ms is not None else None,
             "resources": self.resources,
             "implementation": self.implementation,
+            **({"binding": self.binding} if self.binding else {}),
         }
 
 
@@ -152,7 +154,7 @@ def parse_manifest(data: Any, source: str, records: dict[str, ty.Record]) -> tup
 
 
 ALLOWED_CAP_KEYS = {"name", "version", "description", "input", "output", "effect", "idempotent",
-                    "permissions", "timeout", "resources", "implementation"}
+                    "permissions", "timeout", "resources", "implementation", "binding"}
 
 
 def _capability(raw: Any, source: str, records: dict[str, ty.Record]) -> CapabilitySpec:
@@ -179,7 +181,8 @@ def _capability(raw: Any, source: str, records: dict[str, ty.Record]) -> Capabil
         _expect(isinstance(pdef, dict) and "type" in pdef, source, f"{where}.{pname}: needs a type")
         ptype = _type(pdef["type"], records, source, f"{where}.{pname}")
         has_default = "default" in pdef
-        inputs[pname] = Param(pname, ptype, pdef["type"], required=not (has_default or ptype.optional),
+        optional = ptype.optional or pdef["type"].rstrip().endswith("?")  # `Any?` is Any, but still optional
+        inputs[pname] = Param(pname, ptype, pdef["type"], required=not (has_default or optional),
                               default=pdef.get("default"), description=pdef.get("description", ""))
 
     out = raw.get("output", "Any")
@@ -202,6 +205,8 @@ def _capability(raw: Any, source: str, records: dict[str, ty.Record]) -> Capabil
     # Safety invariant: anything with side effects must be gated by a permission scope.
     _expect(effect == "read" or perms, source, f"{where}: a capability with effect '{effect}' must declare permissions")
 
+    binding = raw.get("binding")
+    _expect(binding is None or isinstance(binding, dict), source, f"{where}: binding must be an object")
     timeout = raw.get("timeout")
     resources = raw.get("resources") or []
     _expect(isinstance(resources, list) and all(isinstance(r, str) for r in resources), source,
@@ -211,7 +216,7 @@ def _capability(raw: Any, source: str, records: dict[str, ty.Record]) -> Capabil
         output=output, output_text=output_text, effect=effect, idempotent=idempotent, permissions=perms,
         timeout_ms=_duration_ms(timeout, source, f"{where}.timeout") if timeout is not None else None,
         resources=resources, output_from_arg=output_from_arg, implementation=raw.get("implementation"),
-        source=source,
+        binding=binding, source=source,
     )
 
 

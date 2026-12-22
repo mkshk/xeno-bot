@@ -58,6 +58,9 @@ class Policy:
     models: Any = None  # ael.models.ModelConfig, from [models]; None: no model can be called
     sandbox: Any = None  # ael.sandbox.SandboxConfig (defaults unless [sandbox] changes them)
     web: Any = None  # ael.web.WebConfig (defaults unless [web] changes them)
+    mcp: Any = None  # ael.mcp.MCPConfig: the MCP servers from [mcp.servers.*]
+    browser: Any = None  # ael.browser.BrowserConfig (defaults unless [browser] changes them)
+    base: str | None = None  # the policy file's directory (where `.ael/mcp` manifests live)
 
     def __post_init__(self) -> None:
         from .sandbox import SandboxConfig
@@ -67,6 +70,14 @@ class Policy:
             self.sandbox = SandboxConfig()
         if self.web is None:
             self.web = WebConfig()
+        if self.mcp is None:
+            from .mcp import MCPConfig
+
+            self.mcp = MCPConfig()
+        if self.browser is None:
+            from .browser import BrowserConfig
+
+            self.browser = BrowserConfig()
 
     @classmethod
     def deny_all(cls) -> "Policy":
@@ -98,7 +109,8 @@ class Policy:
     @classmethod
     def from_dict(cls, data: dict, base: str, source: str | None = None) -> "Policy":
         where = source or "policy"
-        unknown = set(data) - {"permissions", "approvals", "limits", "resources", "models", "sandbox", "web"}
+        unknown = set(data) - {"permissions", "approvals", "limits", "resources", "models", "sandbox", "web", "mcp",
+                               "browser"}
         if unknown:
             raise PolicyError(f"{where}: unknown sections {', '.join(sorted(unknown))}")
         raw = data.get("permissions", {})
@@ -107,7 +119,7 @@ class Policy:
         for scope, values in raw.items():
             if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
                 raise PolicyError(f"{where}: permissions.{scope} must be a list of strings")
-        policy = cls(PermissionSet.from_values(raw, base), source=source)
+        policy = cls(PermissionSet.from_values(raw, base), source=source, base=base)
 
         approvals = data.get("approvals", {})
         unknown = set(approvals) - {"effects", "capabilities"}
@@ -145,6 +157,14 @@ class Policy:
                 policy.sandbox = SandboxConfig.from_dict(data["sandbox"], where, section_duration)
             if "web" in data:
                 policy.web = WebConfig.from_dict(data["web"], where, section_duration)
+            if "browser" in data:
+                from .browser import BrowserConfig
+
+                policy.browser = BrowserConfig.from_dict(data["browser"], where, section_duration)
+            if "mcp" in data:
+                from .mcp import MCPConfig
+
+                policy.mcp = MCPConfig.from_dict(data["mcp"], where, base, section_duration)
         except ValueError as exc:
             raise PolicyError(str(exc)) from None
 
@@ -186,8 +206,9 @@ class Policy:
             lines.extend(f"    {line}" for line in self.models.describe())
         if self.permissions.has("code.python"):
             lines.append(f"  {self.sandbox.describe()}")
-        if self.permissions.has("web.fetch"):
+        if self.permissions.has("web.fetch") or self.permissions.has("web.browse"):
             lines.append(f"  {self.web.describe()}")
+        lines.extend(f"  {line}" for line in self.mcp.describe())
         return "\n".join(lines)
 
 

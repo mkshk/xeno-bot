@@ -10,6 +10,8 @@ Implemented now:  ael check FILE                 names, types, capabilities, per
                   ael visualize FILE|IR.json     a Mermaid flowchart
                   ael run FILE|IR.json           execute a workflow under the policy (ael.toml / --policy)
                   ael policy                     show the policy that `ael run` would use
+                  ael mcp sync|list [SERVER]     MCP servers' tools as capability contracts
+                  ael watch DIR FILE --file-input NAME   run a workflow for each new or changed file
                   ael models [--check]           the model roles in the policy (and whether servers have them)
                   ael draft "TASK" [-o FILE]     a local model writes the workflow; checked and repaired
                   ael eval                       the planner eval set: how often drafts compile, fit and run
@@ -77,9 +79,22 @@ def _to_jsonable(node: object) -> object:
     return node
 
 
+def _mcp_manifests(args: argparse.Namespace) -> list[str]:
+    """Synced manifests (`ael mcp sync`) of the MCP servers the policy configures; others are ignored."""
+    from .mcp import manifest_dir
+    from .policy import Policy, PolicyError
+
+    try:
+        policy = Policy.load(args.policy) if getattr(args, "policy", None) else Policy.find(".")
+    except PolicyError:
+        return []  # commands that need the policy report the problem themselves
+    folder = manifest_dir(policy.base or ".")
+    return [str(folder / f"{name}.json") for name in policy.mcp.servers if (folder / f"{name}.json").is_file()]
+
+
 def _registry(args: argparse.Namespace) -> Registry | None:
     try:
-        return Registry.default(getattr(args, "manifest", None) or [])
+        return Registry.default((getattr(args, "manifest", None) or []) + _mcp_manifests(args))
     except ManifestError as exc:
         print(f"ael: bad capability manifest: {exc}", file=sys.stderr)
         return None
@@ -371,6 +386,121 @@ def cmd_models(args: argparse.Namespace) -> int:
                 line += f"  [missing{hint}]"
                 ok = False
         print(line)
+    return EXIT_OK if ok else EXIT_INVALID
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    """Run a workflow for every new or changed file in a directory, until interrupted (or once, with --once)."""
+    import asyncio
+    import time
+
+    from .policy import Policy
+    from .runtime import RunOptions, Runtime
+    from .watch import Watcher, state_path
+
+    directory = Path(args.directory)
+    if not directory.is_dir():
+        print(f"ael: {args.directory} is not a directory", file=sys.stderr)
+        return EXIT_USAGE
+    doc = _compile(args)
+    if doc is None:
+        return EXIT_INVALID
+    name = _pick_workflow(doc, args.workflow)
+    if name is None:
+        return EXIT_USAGE
+    wf = doc["workflows"][name]
+    if args.file_input not in wf["inputs"]:
+        print(f"ael: workflow {name} has no input {args.file_input!r}; it takes: {', '.join(wf['inputs'])}",
+              file=sys.stderr)
+        return EXIT_USAGE
+    base_inputs = _gather_inputs(argparse.Namespace(inputs=None, input=args.input), wf)
+    if base_inputs is None:
+        return EXIT_USAGE
+    policy = _policy(args)
+    if policy is None:
+        return EXIT_USAGE
+    if not policy.permissions.allows("filesystem.read", str(directory), os.getcwd()):
+        print(f"ael: the policy does not grant filesystem.read on {directory} "
+              f"({policy.source or 'no policy file'}), so it cannot be watched", file=sys.stderr)
+        return EXIT_INVALID
+    bindings = _bindings(doc, args.mock)
+    store = _store(args)
+    if bindings is None or store is None:
+        return EXIT_USAGE
+    interval = max(0.2, args.interval)
+    watcher = Watcher(directory, state_path(Path.cwd(), directory, args.file, name, args.file_input), args.pattern,
+                      args.recursive, settle_s=interval)
+    print(f"watching {watcher.directory} ({args.pattern}{', recursive' if args.recursive else ''}) for {name}; "
+          f"state: {watcher.state_path}", file=sys.stderr)
+    failures = 0
+    try:
+        while True:
+            ready = watcher.poll()
+            if args.once:  # a second look, so files written just now can settle instead of being skipped
+                time.sleep(interval)
+                seen = {p for p, _ in ready}
+                ready += [(p, fp) for p, fp in watcher.poll() if p not in seen]
+            for path, fingerprint in ready:
+                options = RunOptions(max_workers=policy.max_workers, timeout_ms=policy.timeout_ms,
+                                     max_iterations=policy.max_iterations, resources=policy.resources,
+                                     policy=policy, approver=_approver(args), store=store,
+                                     on_event=None if args.quiet else _progress)
+                inputs = {**base_inputs, args.file_input: str(path)}
+                result = asyncio.run(Runtime(doc, bindings, options).run(name, inputs))
+                watcher.record(path, fingerprint, result.run_id, result.status)
+                failures += result.status == "failed"
+                err = result.error or {}
+                detail = "" if result.ok else f"  {err.get('type')}: {err.get('message')}"
+                print(f"{result.status:<9} {path}  run {result.run_id}{detail}", flush=True)
+            if args.once:
+                break
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print("stopped", file=sys.stderr)
+    finally:
+        store.close()
+    return EXIT_INVALID if failures else EXIT_OK
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from .mcp import MCPError, manifest_dir, sync
+
+    policy = _policy(args)
+    if policy is None:
+        return EXIT_USAGE
+    servers = policy.mcp.servers
+    if not servers:
+        print(f"no MCP servers: {policy.source or 'no policy file'} has no [mcp.servers.NAME] tables "
+              "(see docs/MCP.md)", file=sys.stderr)
+        return EXIT_INVALID
+    names = args.servers or list(servers)
+    unknown = [n for n in names if n not in servers]
+    if unknown:
+        print(f"ael: unknown MCP server {', '.join(unknown)}; configured: {', '.join(servers)}", file=sys.stderr)
+        return EXIT_USAGE
+    folder = manifest_dir(policy.base or ".")
+    ok = True
+    for name in names:
+        if args.action == "sync":
+            try:
+                path = sync(servers[name], policy.base or ".")
+            except MCPError as exc:
+                print(f"{name}: {exc.type}: {exc.message}", file=sys.stderr)
+                ok = False
+                continue
+            caps = json.loads(path.read_text(encoding="utf-8"))["capabilities"]
+            print(f"{name}: {len(caps)} tool{'s' if len(caps) != 1 else ''} -> {path}")
+            for c in caps:
+                print(f"  {c['name']}  [{c['effect']}]")
+        else:
+            path = folder / f"{name}.json"
+            if not path.is_file():
+                print(f"{name}: not synced (ael mcp sync {name})")
+                continue
+            caps = json.loads(path.read_text(encoding="utf-8"))["capabilities"]
+            print(f"{name}: {len(caps)} tool{'s' if len(caps) != 1 else ''} ({path})")
+            for c in caps:
+                print(f"  {c['name']}  [{c['effect']}]  needs mcp.{name}")
     return EXIT_OK if ok else EXIT_INVALID
 
 
@@ -967,6 +1097,32 @@ def build_parser() -> argparse.ArgumentParser:
     models_p.add_argument("--check", action="store_true",
                           help="ask each server whether it has the model (loads nothing)")
     models_p.set_defaults(func=cmd_models)
+
+    watch_p = sub.add_parser("watch", help="run a workflow for every new or changed file in a directory")
+    watch_p.add_argument("directory")
+    watch_p.add_argument("file", help="the .ael (or IR .json) file to run")
+    watch_p.add_argument("--file-input", required=True, metavar="NAME",
+                         help="the workflow input that receives each file's path")
+    watch_p.add_argument("--workflow", help="which workflow, when the file has several")
+    watch_p.add_argument("--pattern", default="*", help="file name pattern, e.g. '*.pdf' (default: all)")
+    watch_p.add_argument("--recursive", action="store_true")
+    watch_p.add_argument("--interval", type=float, default=2.0, metavar="SECONDS",
+                         help="between polls; also how long a file must be unchanged (default: 2)")
+    watch_p.add_argument("--once", action="store_true", help="process what is ready now, then exit")
+    watch_p.add_argument("--input", "-i", action="append", metavar="NAME=VALUE", help="other inputs (repeatable)")
+    watch_p.add_argument("--mock", action="append", metavar="FILE", help="mock capability results (repeatable)")
+    watch_p.add_argument("--manifest", action="append", metavar="PATH")
+    watch_p.add_argument("--policy", metavar="FILE")
+    watch_p.add_argument("--store", metavar="URL", help=store_help)
+    watch_p.add_argument("--yes", action="store_true", help="approve every effect the policy marks for approval")
+    watch_p.add_argument("--quiet", "-q", action="store_true")
+    watch_p.set_defaults(func=cmd_watch)
+
+    mcp_p = sub.add_parser("mcp", help="MCP servers from the policy: sync their tools into contracts, or list them")
+    mcp_p.add_argument("action", choices=["sync", "list"])
+    mcp_p.add_argument("servers", nargs="*", help="server names (default: all configured)")
+    mcp_p.add_argument("--policy", metavar="FILE")
+    mcp_p.set_defaults(func=cmd_mcp)
 
     policy_p = sub.add_parser("policy", help="show the policy `ael run` would use")
     policy_p.add_argument("--policy", metavar="FILE")

@@ -4,7 +4,7 @@ AEL treats every workflow as untrusted input, whether a person wrote it or a
 model generated it. A workflow can describe what it wants. Only the person
 running AEL decides what it gets.
 
-> Implemented as of v0.6 (PR 10): everything in this document except the
+> Implemented as of v0.7 (PR 11): everything in this document except the
 > sections marked *planned*.
 
 ## Trust boundaries
@@ -16,6 +16,8 @@ running AEL decides what it gets.
 | Workflow source and compiled IR | **no** | no: they can only narrow |
 | Output of the planner (`ael draft`) | **no** | no: it goes through the same checks, and is never run by the planner |
 | What a model-backed agent asks for (tool calls, results) | **no** | no: each call is checked like a step, with the agent's narrowed permissions |
+| MCP servers listed in the policy | trusted to run, like implementations | no. Their tool annotations are **not** trusted unless `trust_annotations` |
+| Web pages, and what a page's scripts request | **no** | no: every request is checked against the grants |
 | Capability results | no: validated against the contract | no |
 
 ## Layers of defence
@@ -163,6 +165,48 @@ grants and the sites' wishes:
 - Only GET over http(s), at most 5 redirects, text content only, a capped body (`web.max_bytes`). TLS certificates are verified. Proxy variables are ignored.
 - The user agent is `ael-runtime/<version>`, without contact details. Set `web.user_agent` to add one if you fetch at volume.
 
+## The browser
+
+`browser.fetch` runs a page's JavaScript in headless Chromium, so the web
+rules apply to every request the page makes, not only the first one:
+
+- the page URL needs a `web.browse` grant, and robots.txt, pacing and the private-address rule apply as for `web.fetch`;
+- a route handler sees every request (scripts, styles, images, XHR, frames). It aborts any request that:
+  - is not GET or HEAD, so scripts cannot submit forms or POST;
+  - is not http(s);
+  - matches no `web.browse` grant;
+  - goes to a host that resolves to a private address. A page cannot use your browser to reach your router or your model server.
+- frames and navigations also need robots.txt's permission;
+- the final URL must be granted;
+- a fresh profile is used for each call, with no downloads, no service workers and no permission prompts. WebSockets are closed when the installed Playwright can intercept them;
+- `data:` and `blob:` URLs never leave the browser and are allowed.
+
+The result counts the blocked requests and lists the first 50, with reasons.
+
+Limits:
+- Chromium resolves names itself. The address check happens in the route handler, just before Chromium connects, so a DNS answer that changes in between is not caught here (unlike `web.fetch`, which connects to the checked address).
+- The page's JavaScript runs inside Chromium's own sandbox.
+
+## MCP servers
+
+Tools of MCP servers become capabilities through `ael mcp sync` (see MCP.md):
+
+- **Configuring a server is a decision of trust.** It runs as a local process with your rights, started from the policy's argument list (never through a shell).
+- **Environment:** it gets `PATH`, `HOME`, `LANG`, plus what `env` and `env_pass` give it, and nothing else from AEL's environment.
+- **Annotations:** a tool's effect comes from the policy's `effects`. Without that, it is `external`, so it needs approval by default, unless the operator sets `trust_annotations`.
+- **Scopes:** every tool needs the scope `mcp.<server>`, statically and at run time.
+- **Drift:** input schemas are pinned by hash. A tool that changed or disappeared fails with `McpContractChanged` instead of receiving arguments checked against an old schema.
+- **What the server sends back** is data, like any capability result. Server requests for sampling, roots or elicitation are refused.
+
+## Watching directories
+
+`ael watch DIR FILE --file-input NAME` runs a workflow for each new or changed
+file in `DIR`:
+- The policy must grant `filesystem.read` on `DIR`.
+- Every run is an ordinary stored run under the same policy. With no terminal and no `--yes`, approvals wait in the store.
+- Symbolic links and hidden files are skipped.
+- A file whose run failed is not retried until its content changes, so a broken file cannot make the watcher loop.
+
 ## The run store
 
 The store (`.ael/runs.sqlite3` by default, or `$AEL_STORE`) holds every run's
@@ -189,4 +233,4 @@ run started with: revoking a grant takes effect on resume.
 
 ## Planned
 
-- **PR 11:** an optional Playwright browser under the same web rules, directory watching, and an MCP bridge whose tools get contracts and permission scopes like built-in capabilities.
+Nothing further is planned in this series. Ideas for later are in ROADMAP.md.

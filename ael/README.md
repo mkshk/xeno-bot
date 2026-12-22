@@ -7,7 +7,7 @@ and verified, and nothing runs that did not pass validation.
 
 ## Status
 
-This is v0.6, an early release. What exists:
+This is v0.7, an early release. What exists:
 
 - the lexer, parser, typed AST and diagnostics;
 - the type system;
@@ -36,12 +36,18 @@ This is v0.6, an early release. What exists:
 - `code.python`: Python in a fresh Docker container with no network, no host
   files and resource limits, never on the host; and `web.fetch`, which obeys
   robots.txt, spaces out requests and refuses private addresses. See
-  [SECURITY.md](docs/SECURITY.md#the-code-sandbox).
+  [SECURITY.md](docs/SECURITY.md#the-code-sandbox);
+- MCP servers: `ael mcp sync` turns their tools into checked capabilities,
+  with effects you decide and schemas pinned against drift. See
+  [MCP.md](docs/MCP.md);
+- `ael watch DIR FILE`, which runs a workflow for each new or changed file, and
+  an optional headless browser (`browser.fetch`) that applies the web rules to
+  every request a page makes.
 
 The commands are `ael check`, `ael ast`, `ael capabilities list|describe`,
 `ael builtins`, `ael compile`, `ael ir`, `ael plan`, `ael visualize`, `ael run`,
-`ael policy`, `ael models`, `ael draft`, `ael eval`, `ael runs`, `ael inspect`, `ael approve`, `ael resume` and
-`ael replay`.
+`ael policy`, `ael models`, `ael draft`, `ael eval`, `ael runs`, `ael inspect`, `ael approve`, `ael resume`,
+`ael replay`, `ael mcp` and `ael watch`.
 
 Real filesystem and document capabilities run under a trusted policy file
 (`ael.toml`), which permissions can only narrow. Actual paths are checked before
@@ -51,7 +57,7 @@ every call, and irreversible effects need approval. See
 **Not implemented yet:**
 
 - agent memory (`memory: read` / `read_write`);
-- a browser, directory watching and an MCP bridge (PR 11).
+- MCP over HTTP, and MCP resources and prompts.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the PR-by-PR plan and the research
 behind it.
@@ -75,6 +81,8 @@ ael run ask_documents.ael -i question="What is local-first?" --mock mocks/ask_do
 ael models --check            # after adding [models] to ael.toml: then drop the --mock flags
 ael run research_agent.ael -i question="What does local-first mean here?"   # an agent; needs [models]
 ael run page_report.ael -i url=https://example.com/   # web.fetch + code.python; needs Docker
+(cd mcp && ael mcp sync && ael run search_notes.ael -i word=local)   # an MCP server's tools
+ael watch data/invoices triage_invoices.ael --file-input invoice --once --mock mocks/data_extract.json
 ael runs                                  # stored in .ael/runs.sqlite3
 ael inspect <run-id>                      # nodes, results, approvals
 ael replay <run-id>                       # re-run from checkpoints, calling nothing
@@ -119,6 +127,7 @@ workflow summarize_documents {
 - [LANGUAGE_SPEC.md](docs/LANGUAGE_SPEC.md): syntax, types, scoping and error codes.
 - [CAPABILITIES.md](docs/CAPABILITIES.md): the manifest format and the checks made with it.
 - [IR.md](docs/IR.md): the compiled form the runtime executes.
+- [MCP.md](docs/MCP.md): MCP servers' tools as capabilities.
 - [RUNTIME_SPEC.md](docs/RUNTIME_SPEC.md): scheduling, states, retries, verification, errors, bindings, persistence, resume and replay.
 - [SECURITY.md](docs/SECURITY.md): trust boundaries, policy, permissions and approvals.
 - [MODELS.md](docs/MODELS.md): model roles, what is sent to the server, structured output, errors.

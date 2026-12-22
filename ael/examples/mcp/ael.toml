@@ -1,0 +1,16 @@
+# The MCP example. From this directory:
+#   ael mcp sync                       # starts notes_server.py, writes .ael/mcp/notes.json
+#   ael run search_notes.ael -i word=local
+# MCP servers run on your machine with your rights: list only servers you trust.
+
+[permissions]
+"mcp.notes" = ["*"]
+
+[mcp.servers.notes]
+command = ["python3", "notes_server.py"]
+env = { NOTES_DIR = "../data/docs" }
+timeout = "10s"
+# Tool annotations are claims made by the server. Unless they are trusted, every
+# tool counts as an `external` effect, which needs approval. This server is part
+# of the example, so its two read-only tools are classified here:
+effects = { search = "read", list_notes = "read" }
