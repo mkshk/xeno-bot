@@ -381,6 +381,7 @@ class Checker:
                 continue
             info = self.agent_signature(decl)
             self.local_agents[decl.name] = info
+            self.result.agents[f"{wf.name}.{decl.name}"] = info
             self.agent_body(info, Scope())
 
         body = Scope(top)

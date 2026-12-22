@@ -66,3 +66,28 @@ def test_capabilities_commands(capsys):
     assert "did you mean filesystem.read" in capsys.readouterr().err
     assert main(["builtins"]) == 0
     assert "default(T?, T) -> T" in capsys.readouterr().out
+
+
+def test_compile_plan_visualize(tmp_path, capsys):
+    out = tmp_path / "ir.json"
+    assert main(["compile", EXAMPLE, "-o", str(out)]) == 0
+    doc = json.loads(out.read_text())
+    assert doc["version"] == "ael-ir/1"
+    capsys.readouterr()
+    assert main(["plan", str(out)]) == 0
+    assert "stage 1" in capsys.readouterr().out
+    assert main(["visualize", EXAMPLE, "--workflow", "summarize_documents"]) == 0
+    assert capsys.readouterr().out.startswith("flowchart TD")
+    assert main(["plan", EXAMPLE, "--workflow", "nope"]) == 2
+    assert main(["ir", EXAMPLE]) == 0
+    assert json.loads(capsys.readouterr().out)["workflows"]
+
+
+def test_compile_refuses_invalid_source(tmp_path, capsys):
+    bad = tmp_path / "bad.ael"
+    bad.write_text("workflow w { step s { use nope.x } }")
+    assert main(["compile", str(bad)]) == 1
+    assert "E0301" in capsys.readouterr().err
+    broken = tmp_path / "broken.json"
+    broken.write_text('{"version": "ael-ir/1", "workflows": {}}')
+    assert main(["plan", str(broken)]) == 1

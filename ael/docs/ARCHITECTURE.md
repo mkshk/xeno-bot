@@ -1,7 +1,7 @@
 # AEL architecture
 
-> Status: the front end, the type system, the capability registry and the checker
-> are implemented. Every other component below is the **design** for later PRs (see
+> Status: the front end, the type system, the capability registry, the checker
+> and lowering to IR are implemented. Every other component below is the **design** for later PRs (see
 > ROADMAP.md) and does not exist yet.
 
 ```
@@ -22,7 +22,8 @@
 | Lexing | `ael.lexer` | text → tokens | implemented |
 | Parsing | `ael.parser` | tokens → `ael.ast.Module` + diagnostics | implemented |
 | Checking | `ael.checker` | AST + registry → `CheckResult` (types, resolved contracts, regions) + diagnostics | implemented |
-| Lowering | `ael.ir` | checked AST → IR graph (`ael-ir/1` JSON) | PR 3 |
+| Lowering | `ael.ir` | `CheckResult` → IR document (`ael-ir/1` JSON), validated | implemented |
+| Views | `ael.plan` | IR → execution plan text, Mermaid flowchart | implemented |
 | Running | `ael.runtime` | IR + inputs + policy → run record | PR 4 |
 | Persisting | `ael.store` | run events ↔ SQLite / Postgres | PR 6 |
 | Planning | `ael.planner` | natural language → source (repaired until it checks) | PR 8 |
@@ -49,19 +50,22 @@ The parser recovers at statement boundaries, so one run lists several errors. Th
 matters for the repair loop: the planner fixes all of them in one round instead of
 one per round. `ael check --json` gives the same data in machine-readable form.
 
-## Planned IR (PR 3)
+## IR
 
-The IR is a graph of nodes: `step`, `let`, `verify`, `region.if`, `region.foreach`,
-`region.parallel` and `output`. Each node carries:
+The IR is a tree of graphs, and regions (`if`, `for each`, `parallel`) are nodes
+that contain graphs. Every dependency points to an earlier node of the same
+graph, so each graph is acyclic and can be scheduled on its own.
 
-- its typed inputs, as expressions over other node ids;
-- its capability reference and version;
-- its effect class and idempotency;
-- retry, timeout and verification;
-- its data and order edges.
+Effect ordering is decided at compile time:
 
-The document is JSON with `"version": "ael-ir/1"`. The runtime rejects versions it
-does not understand.
+- Read-only nodes follow data.
+- Nodes that touch the same resource family, where one of them writes, keep
+  their source order.
+- `parallel { }` turns that ordering off.
+
+The document pins the exact capability contracts and argument defaults, so it
+can be audited and replayed without the source or the manifests. The full
+format is in [IR.md](IR.md).
 
 ## Planned runtime (PR 4–6)
 

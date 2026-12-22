@@ -140,8 +140,18 @@ There is no `while` and no recursion.
 parallel { step a { ... } step b { ... } }
 ```
 
-Statements in the block cannot refer to each other. *(planned)* Effectful steps
-inside a `parallel` block may run concurrently. Elsewhere they keep source order.
+Statements in the block cannot refer to each other, and they are independent, so
+they may run concurrently even when they have effects.
+
+### Evaluation order
+
+The compiler decides the order (see IR.md); the runtime (PR 4) follows it.
+
+- A node runs once the nodes it reads are done.
+- Outside `parallel`, two nodes that touch the same resource family (for example
+  `filesystem`) keep their source order if either has a side effect.
+- `after: [x]` adds an explicit edge.
+- Pure capabilities and `let` bindings are never held back.
 
 ### verify
 

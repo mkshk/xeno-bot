@@ -4,8 +4,11 @@ Implemented now:  ael check FILE                 names, types, capabilities, per
                   ael ast FILE                   the parsed AST as JSON
                   ael capabilities list|describe the capability contracts
                   ael builtins                   the pure expression functions
-Later commands (compile, ir, plan, run, ...) arrive with the stages that
-implement them; see docs/ROADMAP.md.
+                  ael compile FILE [-o OUT]      check and lower to IR JSON (ael-ir/1)
+                  ael ir FILE                    the IR on stdout
+                  ael plan FILE|IR.json          the execution plan: stages, effects, permissions
+                  ael visualize FILE|IR.json     a Mermaid flowchart
+`ael run` arrives with the runtime; see docs/ROADMAP.md.
 """
 from __future__ import annotations
 
@@ -20,7 +23,9 @@ from .builtins import BUILTINS, SPECIAL_FORMS
 from .capabilities import ManifestError, Registry
 from .checker import Checker
 from .diagnostics import Diagnostics, render
+from .ir import lower, validate
 from .parser import parse
+from .plan import render_mermaid, render_plan
 
 EXIT_OK, EXIT_INVALID, EXIT_USAGE = 0, 1, 2
 
@@ -84,6 +89,68 @@ def cmd_check(args: argparse.Namespace) -> int:
         warn = f", {len(diags.warnings)} warning(s)" if diags.warnings else ""
         print(f"{args.file}: {what} ({names}){warn}")
     return EXIT_OK if diags.ok else EXIT_INVALID
+
+
+def _compile(args: argparse.Namespace) -> dict | None:
+    """Source or IR file -> validated IR document; diagnostics go to stderr."""
+    source = _read(args.file)
+    if source is None:
+        return None
+    if args.file.endswith(".json"):
+        try:
+            doc = json.loads(source)
+        except json.JSONDecodeError as exc:
+            print(f"ael: {args.file} is not valid JSON: {exc.msg} (line {exc.lineno})", file=sys.stderr)
+            return None
+        problems = validate(doc)
+        if problems:
+            print(f"ael: {args.file} is not a valid IR document:", file=sys.stderr)
+            for p in problems:
+                print(f"  {p}", file=sys.stderr)
+            return None
+        return doc
+    module, diags = parse(source)
+    if diags.ok:
+        registry = _registry(args)
+        if registry is None:
+            return None
+        result = Checker(module, registry, diags).check()
+    if not diags.ok:
+        _report(diags, source, args.file, as_json=False)
+        return None
+    if diags.warnings:
+        _report(diags, source, args.file, as_json=False)
+    return lower(result, source, args.file)
+
+
+def cmd_compile(args: argparse.Namespace) -> int:
+    doc = _compile(args)
+    if doc is None:
+        return EXIT_INVALID
+    text = json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+    if getattr(args, "output", None):
+        Path(args.output).write_text(text, encoding="utf-8")
+        names = ", ".join(doc["workflows"])
+        print(f"{args.file}: compiled {names} -> {args.output}")
+    else:
+        sys.stdout.write(text)
+    return EXIT_OK
+
+
+def cmd_plan(args: argparse.Namespace) -> int:
+    doc = _compile(args)
+    if doc is None:
+        return EXIT_INVALID
+    try:
+        text = render_mermaid(doc, args.workflow) if args.command == "visualize" else render_plan(doc, args.workflow)
+    except KeyError as exc:
+        print(f"ael: {exc.args[0]}", file=sys.stderr)
+        return EXIT_USAGE
+    if getattr(args, "output", None):
+        Path(args.output).write_text(text + "\n", encoding="utf-8")
+    else:
+        print(text)
+    return EXIT_OK
 
 
 def cmd_capabilities(args: argparse.Namespace) -> int:
@@ -176,6 +243,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     builtins_p = sub.add_parser("builtins", help="list the functions usable in expressions")
     builtins_p.set_defaults(func=cmd_builtins)
+
+    for name, func, help_text in (
+        ("compile", cmd_compile, "check and lower a .ael file to IR JSON"),
+        ("ir", cmd_compile, "print the IR JSON of a .ael file"),
+        ("plan", cmd_plan, "show the execution plan of a .ael file or IR document"),
+        ("visualize", cmd_plan, "print a Mermaid flowchart of a .ael file or IR document"),
+    ):
+        p_cmd = sub.add_parser(name, help=help_text)
+        p_cmd.add_argument("file", help="a .ael file (or, for plan/visualize, an IR .json file); - for stdin")
+        p_cmd.add_argument("--manifest", action="append", metavar="PATH")
+        if name in ("compile", "visualize", "plan"):
+            p_cmd.add_argument("-o", "--output", metavar="PATH", help="write to a file instead of stdout")
+        if name in ("plan", "visualize"):
+            p_cmd.add_argument("--workflow", help="which workflow, when the file has several")
+        p_cmd.set_defaults(func=func)
 
     ast = sub.add_parser("ast", help="print the parsed AST as JSON")
     ast.add_argument("file", help="path to a .ael file, or - for stdin")

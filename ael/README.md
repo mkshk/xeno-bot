@@ -12,12 +12,13 @@ This is an early release. **Nothing executes yet.** What exists:
 - the lexer, parser, typed AST and diagnostics;
 - the type system;
 - capability contracts in JSON manifests, and the registry that loads them;
-- a semantic checker covering names, types, arguments and static permissions.
+- a semantic checker covering names, types, arguments and static permissions;
+- lowering to a versioned JSON IR, with an execution plan and a Mermaid view.
 
-The commands are `ael check`, `ael ast`, `ael capabilities list|describe` and
-`ael builtins`.
+The commands are `ael check`, `ael ast`, `ael capabilities list|describe`,
+`ael builtins`, `ael compile`, `ael ir`, `ael plan` and `ael visualize`.
 
-The IR, the runtime, real capability implementations, persistence, the planner
+The runtime, real capability implementations, persistence, the planner
 and running agents are designed but **not implemented**. See [docs/ROADMAP.md](docs/ROADMAP.md)
 for the PR-by-PR plan and the research behind it.
 
@@ -30,6 +31,8 @@ pip install -e '.[test]'
 ael check examples/summarize_documents.ael
 ael check examples/triage_invoices.ael --json
 ael capabilities describe filesystem.scan
+ael plan examples/summarize_documents.ael
+ael visualize examples/compare_sources.ael
 ael ast examples/compare_sources.ael | head
 pytest
 ```
@@ -63,3 +66,4 @@ workflow summarize_documents {
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): stages, diagnostics, and the planned IR, runtime and security model.
 - [LANGUAGE_SPEC.md](docs/LANGUAGE_SPEC.md): syntax, types, scoping and error codes.
 - [CAPABILITIES.md](docs/CAPABILITIES.md): the manifest format and the checks made with it.
+- [IR.md](docs/IR.md): the compiled form the runtime executes.

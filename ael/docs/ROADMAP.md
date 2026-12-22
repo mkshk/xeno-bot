@@ -7,8 +7,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | PR | Scope | Status |
 |----|-------|--------|
 | 1 | Design docs, lexer, parser, typed AST, diagnostics, `ael check` (syntax only), `ael ast` | done (#4) |
-| 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | **this PR** |
-| 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | planned |
+| 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | done (#6) |
+| 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | **this PR** |
 | 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | planned |
 | 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | planned. **v0.1 acceptance criteria met here** |
 | 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | planned |
@@ -56,7 +56,20 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 2 scope (this PR)
+## PR 3 scope (this PR)
+
+- `src/ael/ir.py`: lowers a checked module to `ael-ir/1` (see IR.md). It covers:
+  - graphs with region nodes;
+  - data, completion and order dependencies;
+  - effect-hazard ordering per resource family, with none inside `parallel`;
+  - pinned contracts, argument defaults, timeouts, retries and types;
+  - a structural validator.
+- `src/ael/plan.py`: the execution plan (stages, concurrency, side effects, permissions) and a Mermaid flowchart, both rendered from the IR alone.
+- CLI: `ael compile [-o]`, `ael ir`, `ael plan`, `ael visualize`. `plan` and `visualize` also accept an IR `.json` file, which is validated first.
+
+Out of scope for PR 3 is executing the IR (PR 4).
+
+## PR 2 scope
 
 - `src/ael/types.py`: types, structural assignability, optional values, unification.
 - `src/ael/capabilities/`: contracts, a validated JSON manifest format, a registry with version pins, and the built-in contracts for `filesystem.*`, `document.extract_text` and `data.*`. See CAPABILITIES.md.
