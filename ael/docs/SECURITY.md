@@ -1,0 +1,96 @@
+# AEL security model
+
+AEL treats every workflow as untrusted input, whether a person wrote it or a
+model generated it. A workflow can describe what it wants. Only the person
+running AEL decides what it gets.
+
+> Implemented as of v0.1 (PR 5): everything in this document except the
+> sections marked *planned*.
+
+## Trust boundaries
+
+| Source | Trusted? | Can grant permissions? |
+|---|---|---|
+| The policy file (`ael.toml`, or `--policy`) | yes: written by the operator | yes: it sets the maximum |
+| Capability manifests (built-in, `AEL_MANIFEST_PATH`, `--manifest`) | yes: operator configuration | no: they only *require* scopes |
+| Workflow source and compiled IR | **no** | no: they can only narrow |
+| Output of an LLM planner (PR 8) | **no** | no: it goes through the same checks |
+| Capability results | no: validated against the contract | no |
+
+## Layers of defence
+
+1. **Static checks** (`ael check`). Each step's capability exists. Its arguments are type-checked. Every scope it needs is declared in the workflow's `permissions`. `read_only` and `none` rule out effects. Recursion is impossible and loops are bounded.
+2. **Before the run**:
+   - the IR is validated, so a hand-edited document cannot break scheduling invariants;
+   - inputs are checked against their types;
+   - every capability the run could reach must have an implementation;
+   - every scope the workflow needs must be non-empty after narrowing.
+   
+   Nothing starts until all of these pass.
+3. **Narrowing.** Effective permissions are *policy ∩ workflow grants*. A sub-workflow gets *caller ∩ its own grants*, and a deterministic agent *caller ∩ the agent's grants*. A workflow cannot grant itself anything: a grant the policy does not cover simply disappears.
+4. **Every call is checked at run time.** Before each capability call, the runtime checks every argument a permission applies to (its `target`, such as `path`) against the effective permissions, using the actual value.
+   - Paths are resolved with `realpath`, so `..` and symbolic links cannot escape a granted directory.
+   - Implementations re-check every extra path they touch. For example, `filesystem.scan` skips entries whose real location is outside the grant, and logs that it did.
+5. **Approvals.** By default, effects classed `irreversible` or `external` need approval, plus any capability the policy lists. The step waits in `WAITING_FOR_APPROVAL` until the approver answers.
+   - `ael run` asks on a terminal.
+   - `--yes` approves everything the policy guards.
+   - With no terminal and no `--yes`, the answer is no (`ApprovalDenied`).
+6. **Contracts are enforced.** Results that do not match the declared output type fail the step (`ContractViolation`).
+7. **No silent failures.** Every failure is a typed error record, and fail-fast cancels the rest of the run. Loops over their limit fail instead of truncating.
+
+## The policy file
+
+With no policy, **nothing that needs a permission scope can run**. Pure
+capabilities such as `data.hash` still work.
+
+`ael run` reads `./ael.toml` from the current directory only. It deliberately
+does not search parent directories, so a stray file higher up can never widen
+access. `ael policy` shows the policy in effect.
+
+```toml
+[permissions]
+"filesystem.read"  = ["data", "~/Documents"]   # relative to this file's directory
+"filesystem.write" = ["out"]
+
+[approvals]
+effects      = ["irreversible", "external"]   # the default
+capabilities = ["filesystem.write"]           # ask before writes too
+
+[limits]
+max_workers    = 4
+max_iterations = 1000
+max_file_bytes = 10485760
+timeout        = "30m"
+
+[resources]
+gpu = 1
+```
+
+Paths in the policy are relative to the policy file. Paths in a workflow and its
+inputs are relative to the directory `ael run` is started in.
+
+## Filesystem capabilities
+
+- **Writing and copying** never replace a file with different content unless the step passes `overwrite: true`.
+  - Writing identical content again succeeds with `created: false`, so re-runs are safe.
+  - Writes are atomic: a temporary file is written in the same directory, then renamed into place.
+  - Missing parent directories of a granted target are created.
+- **`filesystem.delete`** is `irreversible`, so it needs approval by default. It removes files only, never directories.
+- **Reads** are capped by `max_file_bytes`.
+
+## Implementations
+
+A manifest's `implementation` is imported only from allowed module prefixes
+(`ael.capabilities.impl.` by default). Mocks and Python bindings are explicit
+choices made by whoever constructs the runtime.
+
+## Known limits
+
+- **Checks happen just before each call.** A process outside AEL that swaps a directory for a symlink in the moment between the check and the call can defeat it. Run AEL as a user whose OS permissions match what you would grant.
+- **Timeouts cannot stop sync code.** A synchronous implementation that hangs keeps its thread busy after the timeout fires. The step still fails on time.
+- **Non-path resources** (scopes outside `filesystem.*`) are matched as exact strings, or `*`.
+
+## Planned
+
+- **PR 6:** persisted runs. Approvals can then be given later (`ael approve`), and an interrupted side effect is never re-run without approval unless it is idempotent.
+- **PR 10:** `code.python` runs generated code only inside a Docker container with no network, a read-only root, and CPU, memory and time limits. `web.fetch` respects robots.txt and rate limits.

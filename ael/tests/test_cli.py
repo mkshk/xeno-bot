@@ -96,20 +96,28 @@ def test_compile_refuses_invalid_source(tmp_path, capsys):
 ROOT = Path(__file__).parent.parent
 
 
+def open_policy(tmp_path):
+    policy = tmp_path / "open.toml"
+    policy.write_text('[permissions]\n"filesystem.read" = ["/"]\n"filesystem.write" = ["/"]\n')
+    return str(policy)
+
+
 def test_run_command(tmp_path, capsys):
     mocks = str(ROOT / "examples" / "mocks" / "summarize_documents.json")
-    assert main(["run", EXAMPLE, "-i", "directory=/docs", "--mock", mocks, "-q"]) == 0
-    assert json.loads(capsys.readouterr().out) == {"report": "report.md", "count": 2}
-    assert main(["run", EXAMPLE, "-i", "directory=/docs", "--mock", mocks, "--json"]) == 0
+    pol = ["--policy", open_policy(tmp_path)]
+    assert main(["run", EXAMPLE, "-i", "directory=/docs", "--mock", mocks, "-q", *pol]) == 0
+    assert json.loads(capsys.readouterr().out) == {"report": "out/report.md", "count": 2}
+    assert main(["run", EXAMPLE, "-i", "directory=/docs", "--mock", mocks, "--json", *pol]) == 0
     record = json.loads(capsys.readouterr().out)
     assert record["status"] == "succeeded" and any(n["path"] == "for#1[1]/text" for n in record["nodes"])
     inputs = tmp_path / "in.json"
     inputs.write_text(json.dumps({"directory": "/docs", "pattern": "*.md"}))
-    assert main(["run", EXAMPLE, "--inputs", str(inputs), "--mock", mocks, "-q"]) == 0
+    assert main(["run", EXAMPLE, "--inputs", str(inputs), "--mock", mocks, "-q", *pol]) == 0
 
 
-def test_run_failures(capsys):
+def test_run_failures(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # no ael.toml here: nothing is granted
     assert main(["run", EXAMPLE, "-i", "directory=/docs"]) == 1
-    assert "pass --mock" in capsys.readouterr().err
+    assert "no policy file" in capsys.readouterr().err
     assert main(["run", EXAMPLE, "-i", "nope=1"]) == 2
     assert main(["run", EXAMPLE, "-i", "directory"]) == 2

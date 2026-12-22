@@ -4,25 +4,23 @@ The runtime executes an `ael-ir/1` document (see IR.md). It never sees source
 code. It does exactly what the compiled graph says, and every failure ends up as
 a typed error record.
 
-> **Implemented (PR 4):**
+> **Implemented (PR 4 and PR 5):**
 > - scheduling, node states, retries with backoff, timeouts and verification;
 > - `if`, bounded `for each` and `parallel`, with fail-fast cancellation;
 > - result types checked against capability contracts;
 > - sub-workflows and deterministic agents;
-> - mocks, the pure `data.*` capabilities, and `ael run`.
+> - mocks, the pure `data.*` capabilities, and `ael run`;
+> - the policy file, permission narrowing, checks on actual argument values, and approvals (see SECURITY.md);
+> - real `filesystem.*` and `document.extract_text` capabilities.
 >
 > **Not yet:**
-> - permission enforcement on resource values, approvals, and real `filesystem.*` / `document.*` capabilities (PR 5);
 > - persistence and resume (PR 6);
 > - model-backed capabilities (PR 7) and agents (PR 9).
->
-> Until PR 5, only mocks and pure capabilities can be bound, so nothing a workflow
-> runs can touch the machine.
 
 ```bash
-ael run examples/summarize_documents.ael -i directory=/docs \
-    --mock examples/mocks/summarize_documents.json
-ael run flow.ael --inputs inputs.json --json      # the full run record
+cd examples
+ael run summarize_documents.ael -i directory=data/docs     # real files, under ./ael.toml
+ael run flow.ael --inputs inputs.json --json --policy my.toml
 ```
 
 ## Before a run starts
@@ -30,6 +28,7 @@ ael run flow.ael --inputs inputs.json --json      # the full run record
 1. The IR is validated: version, structure, dependency targets and pinned contracts.
 2. Inputs are checked against the declared types. Unknown inputs, missing required inputs and type mismatches are `InputError`s. Defaults are evaluated.
 3. Every capability the workflow could call is resolved to an implementation. This covers sub-workflows, deterministic agents and `check` clauses. If any is missing, the run **does not start** (`ImplementationMissing`).
+4. The workflow's permissions are narrowed against the policy (see SECURITY.md). If a scope the workflow needs ends up empty, the run does not start (`PermissionDenied`).
 
 ## Scheduling
 
@@ -51,7 +50,7 @@ ael run flow.ael --inputs inputs.json --json      # the full run record
 | `FAILED` | Failed after its last attempt. With `on_failure: continue` the run goes on, the result is `null`, and `failed(x)` / `error(x)` report the failure. |
 | `SKIPPED` | In a branch that was not taken. |
 | `CANCELLED` | Stopped, or never started, because the run failed, was cancelled or timed out. |
-| `WAITING_FOR_APPROVAL` | Planned for PR 5. |
+| `WAITING_FOR_APPROVAL` | The policy requires approval for this effect, and the approver has not answered yet. A denial fails the step with `ApprovalDenied`. |
 
 **Fail-fast.** The first failure not covered by `on_failure: continue` stops the
 run. Running nodes are cancelled, nodes that never started are marked
@@ -59,10 +58,15 @@ run. Running nodes are cancelled, nodes that never started are marked
 
 ## Steps
 
-For each attempt, the runtime:
+Before the first attempt, the runtime:
+
+- rejects any effect inside a `read_only` workflow;
+- asks for approval if the policy requires it.
+
+Then, for each attempt, the runtime:
 
 1. evaluates the arguments (an `EvaluationError` is never retried);
-2. calls the implementation under the step's timeout, holding a worker slot and the contract's resources;
+2. checks every argument a permission applies to against the effective permissions (`PermissionDenied`, never retried), then calls the implementation under the step's timeout, holding a worker slot and the contract's resources;
 3. checks the result against the contract's output type (`ContractViolation`, never retried);
 4. runs the step's `verify` clauses, with the step's name bound to its result.
 
@@ -97,6 +101,7 @@ The same record is returned by `error(step)` and stored on the node.
 | `ContractViolation` | no | a result does not match the contract, or an output does not match its type |
 | `EvaluationError` | no | for example an index out of range, or a division by zero |
 | `LimitExceeded` | no | a loop is over its limit, or sub-workflows are nested too deeply |
+| `PermissionDenied`, `ApprovalDenied` | no | a resource is outside the grants, or approval was refused |
 | `InputError`, `ImplementationMissing` | no | before the run starts |
 | `RunTimeout`, `Cancelled` | no | for the whole run |
 
@@ -114,11 +119,14 @@ The `ctx` argument carries:
 - `capability`, the exact reference;
 - `attempt`;
 - the pinned `contract`;
-- `log(message)`, which writes to the event stream.
+- `log(message)`, which writes to the event stream;
+- the effective `permissions`, `workdir` and `limits`;
+- `resolve(path)`, which turns a relative path absolute;
+- `allowed(scope, path)` and `require(scope, path)`, for re-checking extra resources.
 
 There are three ways to bind an implementation:
 
-- **A manifest's `implementation` field** (`module:function`). It is imported only from an allowed module prefix, `ael.capabilities.impl.` by default.
+- **A manifest's `implementation` field** (`module:function`). It is imported only from an allowed module prefix, `ael.capabilities.impl.` by default. Mocks and `bind()` take precedence over these, so a mock can stand in for a real capability.
 - **A mock file** (`--mock`). A mock can return a fixed result, a sequence of results, errors for the first N calls, or a result chosen by an argument's value. It can also add a delay. String values can insert an argument with `{{arg}}`. See `ael.runtime.MockProvider`.
 - **`Bindings.bind(name, fn, version=None)`** from Python.
 
@@ -130,9 +138,10 @@ There are three ways to bind an implementation:
 - per-node records: path, state, call, attempts, timing, error and result;
 - the event stream.
 
-**Events:** `run_started`, `node_started`, `node_succeeded`, `node_failed`,
-`node_retry`, `node_skipped`, `node_cancelled`, `capability_log` and
-`run_finished`. Each event carries `t_ms`, the time since the start of the run.
+**Events:** `run_started`, `permissions` (what each workflow was granted),
+`node_started`, `node_succeeded`, `node_failed`, `node_retry`, `node_skipped`,
+`node_cancelled`, `approval_requested`, `approval_granted`, `approval_denied`,
+`capability_log` and `run_finished`. Each event carries `t_ms`, the time since the start of the run.
 
 Persistence (PR 6) will store this record and use it to resume a run.
 

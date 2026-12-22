@@ -1,0 +1,155 @@
+"""The trusted runtime policy (`ael.toml`).
+
+The policy is written by the person who runs AEL, never by a workflow. It sets
+the most any workflow may be granted, which effects need approval, and limits.
+Without a policy file nothing that needs a permission scope can run.
+
+    [permissions]
+    "filesystem.read"  = ["./data", "~/Documents"]
+    "filesystem.write" = ["./out"]
+
+    [approvals]
+    effects      = ["irreversible", "external"]   # default
+    capabilities = ["filesystem.write"]           # extra, by name
+
+    [limits]
+    max_workers    = 4
+    max_iterations = 1000
+    max_file_bytes = 10485760
+    timeout        = "30m"
+
+    [resources]
+    gpu = 1
+
+Relative paths are relative to the directory of the policy file.
+"""
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .lexer import T, tokenize
+from .permissions import PermissionSet
+from .types import EFFECTS
+
+DEFAULT_APPROVAL_EFFECTS = ("irreversible", "external")
+POLICY_FILE = "ael.toml"
+LIMIT_KEYS = {"max_workers", "max_iterations", "max_file_bytes", "timeout"}
+
+
+class PolicyError(Exception):
+    pass
+
+
+@dataclass
+class Policy:
+    permissions: PermissionSet = field(default_factory=PermissionSet)
+    approval_effects: set[str] = field(default_factory=lambda: set(DEFAULT_APPROVAL_EFFECTS))
+    approval_capabilities: set[str] = field(default_factory=set)
+    max_workers: int = 4
+    max_iterations: int = 1000
+    max_file_bytes: int = 10 * 1024 * 1024
+    timeout_ms: int | None = None
+    resources: dict[str, int] = field(default_factory=lambda: {"gpu": 1})
+    source: str | None = None
+
+    @classmethod
+    def deny_all(cls) -> "Policy":
+        return cls(source=None)
+
+    @classmethod
+    def permissive(cls, scopes, approvals: bool = False) -> "Policy":
+        """Grant every scope on everything, no approvals. For tests and mock runs only."""
+        return cls(PermissionSet.everything(scopes), set(DEFAULT_APPROVAL_EFFECTS) if approvals else set(),
+                   source="<permissive>")
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Policy":
+        path = Path(path)
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise PolicyError(f"{path}: cannot read: {exc.strerror}") from None
+        except tomllib.TOMLDecodeError as exc:
+            raise PolicyError(f"{path}: invalid TOML: {exc}") from None
+        return cls.from_dict(data, base=str(path.resolve().parent), source=str(path))
+
+    @classmethod
+    def find(cls, directory: str | Path = ".") -> "Policy":
+        """`ael.toml` in `directory` (parents are deliberately not searched); deny-all when there is none."""
+        candidate = Path(directory) / POLICY_FILE
+        return cls.load(candidate) if candidate.is_file() else cls.deny_all()
+
+    @classmethod
+    def from_dict(cls, data: dict, base: str, source: str | None = None) -> "Policy":
+        where = source or "policy"
+        unknown = set(data) - {"permissions", "approvals", "limits", "resources"}
+        if unknown:
+            raise PolicyError(f"{where}: unknown sections {', '.join(sorted(unknown))}")
+        raw = data.get("permissions", {})
+        if not isinstance(raw, dict):
+            raise PolicyError(f"{where}: [permissions] must map scopes to lists")
+        for scope, values in raw.items():
+            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                raise PolicyError(f"{where}: permissions.{scope} must be a list of strings")
+        policy = cls(PermissionSet.from_values(raw, base), source=source)
+
+        approvals = data.get("approvals", {})
+        unknown = set(approvals) - {"effects", "capabilities"}
+        if unknown:
+            raise PolicyError(f"{where}: unknown [approvals] keys {', '.join(sorted(unknown))}")
+        if "effects" in approvals:
+            effects = approvals["effects"]
+            bad = [e for e in effects if e not in EFFECTS]
+            if bad or not isinstance(effects, list):
+                raise PolicyError(f"{where}: approvals.effects must be a list of {', '.join(EFFECTS)}")
+            policy.approval_effects = set(effects)
+        policy.approval_capabilities = set(approvals.get("capabilities", []))
+
+        limits = data.get("limits", {})
+        unknown = set(limits) - LIMIT_KEYS
+        if unknown:
+            raise PolicyError(f"{where}: unknown [limits] keys {', '.join(sorted(unknown))}")
+        for key in ("max_workers", "max_iterations", "max_file_bytes"):
+            if key in limits:
+                value = limits[key]
+                if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+                    raise PolicyError(f"{where}: limits.{key} must be a positive whole number")
+                setattr(policy, key, value)
+        if "timeout" in limits:
+            policy.timeout_ms = _duration(limits["timeout"], where)
+
+        resources = data.get("resources", {})
+        for name, count in resources.items():
+            if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+                raise PolicyError(f"{where}: resources.{name} must be a positive whole number")
+        policy.resources = {"gpu": 1, **resources}
+        return policy
+
+    def needs_approval(self, capability: str, effect: str) -> bool:
+        return effect in self.approval_effects or capability in self.approval_capabilities
+
+    def describe(self) -> str:
+        lines = [f"policy: {self.source or 'none (nothing that needs a permission can run)'}"]
+        for scope, values in self.permissions.to_dict().items():
+            lines.append(f"  {scope}: {', '.join(values)}")
+        lines.append(f"  approval required for effects: {', '.join(sorted(self.approval_effects)) or 'none'}")
+        if self.approval_capabilities:
+            lines.append(f"  approval required for: {', '.join(sorted(self.approval_capabilities))}")
+        return "\n".join(lines)
+
+
+def _duration(text, where: str) -> int:
+    try:
+        toks = tokenize(str(text))
+    except Exception:
+        toks = []
+    if len(toks) != 2 or toks[0].kind is not T.DURATION:
+        raise PolicyError(f"{where}: limits.timeout must be a duration such as \"30m\"")
+    return int(toks[0].value)
+
+
+def default_workdir() -> str:
+    return os.getcwd()

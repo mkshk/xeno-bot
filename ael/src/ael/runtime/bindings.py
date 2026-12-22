@@ -16,12 +16,14 @@ import asyncio
 import copy
 import importlib
 import inspect
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from ..ir import iter_nodes
-from .errors import CapabilityError
+from .errors import CapabilityError, PermissionDenied
+from ..permissions import PermissionSet
 
 DEFAULT_ALLOWED_PREFIXES = ("ael.capabilities.impl.",)
 
@@ -36,9 +38,26 @@ class CallContext:
     attempt: int
     emit: Callable[[str, dict], None] = lambda event, data: None
     contract: dict = field(default_factory=dict)
+    permissions: PermissionSet = field(default_factory=PermissionSet)
+    workdir: str = field(default_factory=os.getcwd)
+    limits: dict = field(default_factory=dict)
 
     def log(self, message: str, **data: Any) -> None:
         self.emit("capability_log", {"node": self.node, "message": message, **data})
+
+    def resolve(self, path: str) -> str:
+        """An absolute path for `path`, relative paths taken from the run's working directory."""
+        path = os.path.expanduser(str(path))
+        return path if os.path.isabs(path) else os.path.join(self.workdir, path)
+
+    def allowed(self, scope: str, path: str) -> bool:
+        return self.permissions.allows(scope, path, self.workdir)
+
+    def require(self, scope: str, path: str) -> None:
+        """Implementations call this for every extra resource they touch (e.g. files found by a scan)."""
+        if not self.allowed(scope, path):
+            raise PermissionDenied(f"{self.capability} needs {scope} on {path}, which is not granted "
+                                   f"(granted: {self.permissions.describe(scope)})")
 
 
 class BindingError(Exception):
@@ -46,8 +65,11 @@ class BindingError(Exception):
 
 
 class Bindings:
+    """Explicit bindings (`bind()`, mocks) take precedence over manifest implementations."""
+
     def __init__(self) -> None:
         self._impl: dict[str, Implementation] = {}
+        self._manifest: dict[str, Implementation] = {}
         self.sources: dict[str, str] = {}
 
     def bind(self, name: str, fn: Implementation, version: str | None = None, source: str = "python") -> None:
@@ -55,18 +77,22 @@ class Bindings:
         self._impl[key] = fn
         self.sources[key] = source
 
+    @staticmethod
+    def _keys(name: str, version: str) -> tuple[str, ...]:
+        return (f"{name}@{version}", f"{name}@{version.split('.')[0]}", name)
+
     def lookup(self, name: str, version: str) -> Implementation | None:
-        major = version.split(".")[0]
-        for key in (f"{name}@{version}", f"{name}@{major}", name):
-            if key in self._impl:
-                return self._impl[key]
+        for table in (self._impl, self._manifest):
+            for key in self._keys(name, version):
+                if key in table:
+                    return table[key]
         return None
 
     def source_of(self, name: str, version: str) -> str | None:
-        major = version.split(".")[0]
-        for key in (f"{name}@{version}", f"{name}@{major}", name):
-            if key in self.sources:
-                return self.sources[key]
+        for table in (self._impl, self._manifest):
+            for key in self._keys(name, version):
+                if key in table:
+                    return self.sources.get(key)
         return None
 
     def bind_contracts(self, contracts: dict[str, dict],
@@ -84,7 +110,9 @@ class Bindings:
                 fn = getattr(importlib.import_module(module_name), func_name)
             except (ImportError, AttributeError) as exc:
                 raise BindingError(f"{ref}: cannot load implementation {target!r}: {exc}") from None
-            self.bind(contract["name"], fn, contract["version"], source=target)
+            key = f"{contract['name']}@{contract['version']}"
+            self._manifest[key] = fn
+            self.sources.setdefault(key, target)
 
     def missing(self, doc: dict, workflow: str) -> list[str]:
         """Capabilities the workflow (and the workflows it calls) would need but that have no implementation."""

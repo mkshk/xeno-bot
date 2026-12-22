@@ -8,7 +8,8 @@ Implemented now:  ael check FILE                 names, types, capabilities, per
                   ael ir FILE                    the IR on stdout
                   ael plan FILE|IR.json          the execution plan: stages, effects, permissions
                   ael visualize FILE|IR.json     a Mermaid flowchart
-                  ael run FILE|IR.json           execute a workflow (with --mock for unimplemented capabilities)
+                  ael run FILE|IR.json           execute a workflow under the policy (ael.toml / --policy)
+                  ael policy                     show the policy that `ael run` would use
 """
 from __future__ import annotations
 
@@ -219,6 +220,43 @@ def _progress(event: dict) -> None:
         print(f"{t}  skip   {node}", file=sys.stderr)
 
 
+def _policy(args: argparse.Namespace):
+    from .policy import Policy, PolicyError
+
+    try:
+        return Policy.load(args.policy) if args.policy else Policy.find(".")
+    except PolicyError as exc:
+        print(f"ael: {exc}", file=sys.stderr)
+        return None
+
+
+def _approver(args: argparse.Namespace):
+    if args.yes:
+        return lambda request: True
+    if not sys.stdin.isatty():
+        return None  # nobody to ask: deny
+
+    async def ask(request: dict) -> bool:
+        import asyncio
+
+        print(f"\napproval needed: {request['node']} wants to run {request['capability']} ({request['effect']})",
+              file=sys.stderr)
+        for k, v in request["args"].items():
+            print(f"    {k}: {v}", file=sys.stderr)
+        answer = await asyncio.to_thread(input, "approve? [y/N] ")
+        return answer.strip().lower() in ("y", "yes")
+
+    return ask
+
+
+def cmd_policy(args: argparse.Namespace) -> int:
+    policy = _policy(args)
+    if policy is None:
+        return EXIT_USAGE
+    print(policy.describe())
+    return EXIT_OK
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     import asyncio
 
@@ -241,8 +279,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     except (OSError, json.JSONDecodeError, BindingError) as exc:
         print(f"ael: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    policy = _policy(args)
+    if policy is None:
+        return EXIT_USAGE
     quiet = args.quiet or args.json
-    options = RunOptions(max_workers=args.max_workers, timeout_ms=args.timeout_ms,
+    options = RunOptions(max_workers=args.max_workers or policy.max_workers,
+                         timeout_ms=args.timeout_ms or policy.timeout_ms, max_iterations=policy.max_iterations,
+                         resources=policy.resources, policy=policy, approver=_approver(args),
                          on_event=None if quiet else _progress)
     result = asyncio.run(Runtime(doc, bindings, options).run(name, inputs))
     if args.json:
@@ -254,8 +297,13 @@ def cmd_run(args: argparse.Namespace) -> int:
         where = f" at {err['step']}" if err.get("step") else ""
         print(f"ael: run {result.status}{where}: {err.get('type')}: {err.get('message')}", file=sys.stderr)
         if err.get("type") == "ImplementationMissing":
-            print("  real filesystem and document capabilities arrive in PR 5; until then pass --mock FILE "
-                  "(see examples/mocks/)", file=sys.stderr)
+            print("  bind an implementation or pass --mock FILE (see examples/mocks/)", file=sys.stderr)
+        elif err.get("type") == "ApprovalDenied":
+            print("  answer the prompt in a terminal, or pass --yes to approve every effect the policy guards",
+                  file=sys.stderr)
+        elif err.get("type") == "PermissionDenied":
+            print(f"  {policy.source and 'policy: ' + policy.source or 'no policy file: create ael.toml or pass --policy'}"
+                  "; `ael policy` shows what is granted", file=sys.stderr)
     return {"succeeded": EXIT_OK, "cancelled": 130}.get(result.status, EXIT_INVALID)
 
 
@@ -372,11 +420,17 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--inputs", metavar="FILE", help="a JSON object of inputs")
     run_p.add_argument("--mock", action="append", metavar="FILE", help="mock capability results (repeatable)")
     run_p.add_argument("--manifest", action="append", metavar="PATH")
-    run_p.add_argument("--max-workers", type=int, default=4, help="concurrent capability calls (default 4)")
+    run_p.add_argument("--policy", metavar="FILE", help="the policy to run under (default: ./ael.toml, else deny)")
+    run_p.add_argument("--yes", action="store_true", help="approve every effect the policy marks for approval")
+    run_p.add_argument("--max-workers", type=int, default=None, help="concurrent capability calls (default: policy)")
     run_p.add_argument("--timeout-ms", type=int, default=None, help="time limit for the whole run")
     run_p.add_argument("--json", action="store_true", help="print the full run record as JSON")
     run_p.add_argument("--quiet", "-q", action="store_true", help="no progress output")
     run_p.set_defaults(func=cmd_run)
+
+    policy_p = sub.add_parser("policy", help="show the policy `ael run` would use")
+    policy_p.add_argument("--policy", metavar="FILE")
+    policy_p.set_defaults(func=cmd_policy)
 
     ast = sub.add_parser("ast", help="print the parsed AST as JSON")
     ast.add_argument("file", help="path to a .ael file, or - for stdin")

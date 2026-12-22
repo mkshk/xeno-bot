@@ -5,11 +5,10 @@ itself. Capabilities are described by **contracts** in JSON manifest files. The
 compiler knows capabilities only through these files: nothing in it names a
 specific one.
 
-> Status: contracts, manifests, the registry and the static checks are
-> implemented. Of the built-in contracts, `data.hash`, `data.parse_json` and
-> `data.to_json` have real implementations. `filesystem.*` and `document.*` arrive
-> in PR 5, and the model-backed `data.extract` in PR 7. Until then, use mocks (see
-> RUNTIME_SPEC.md).
+> Status: contracts, manifests, the registry, the static checks and the run-time
+> checks are implemented. Every built-in contract has a real implementation except
+> the model-backed `data.extract`, which arrives in PR 7; until then, use a mock
+> for it (see RUNTIME_SPEC.md).
 
 ## Where manifests come from
 
@@ -99,8 +98,8 @@ manifests loaded earlier.
 | Retrying a non-idempotent effect produces a warning | W0201 |
 
 Whether a concrete path falls inside a granted path is checked by the runtime
-against the values at run time (PR 5), because the paths are usually not known
-until then.
+against the actual values just before each call, because the paths are usually
+not known until then. See SECURITY.md.
 
 ## Built-in contracts
 

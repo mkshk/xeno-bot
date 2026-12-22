@@ -2,9 +2,23 @@
   "manifest_version": 1,
   "description": "Local filesystem access. Every path is checked against the granted permission scopes.",
   "types": {
-    "File": {"path": "Path", "name": "String", "extension": "String", "size": "Int", "modified": "String"},
-    "FileContent": {"path": "Path", "content": "String", "size": "Int"},
-    "WriteResult": {"path": "Path", "bytes": "Int", "created": "Bool"}
+    "File": {
+      "path": "Path",
+      "name": "String",
+      "extension": "String",
+      "size": "Int",
+      "modified": "String"
+    },
+    "FileContent": {
+      "path": "Path",
+      "content": "String",
+      "size": "Int"
+    },
+    "WriteResult": {
+      "path": "Path",
+      "bytes": "Int",
+      "created": "Bool"
+    }
   },
   "capabilities": [
     {
@@ -12,15 +26,35 @@
       "version": "1.0.0",
       "description": "List files under a directory that match a glob pattern.",
       "input": {
-        "path": {"type": "Path", "description": "Directory to scan"},
-        "pattern": {"type": "String", "default": "*", "description": "Glob matched against file names"},
-        "recursive": {"type": "Bool", "default": false},
-        "limit": {"type": "Int", "default": 1000, "description": "Stop after this many files"}
+        "path": {
+          "type": "Path",
+          "description": "Directory to scan"
+        },
+        "pattern": {
+          "type": "String",
+          "default": "*",
+          "description": "Glob matched against file names"
+        },
+        "recursive": {
+          "type": "Bool",
+          "default": false
+        },
+        "limit": {
+          "type": "Int",
+          "default": 1000,
+          "description": "Stop after this many files"
+        }
       },
       "output": "List<File>",
       "effect": "read",
-      "permissions": [{"scope": "filesystem.read", "target": "path"}],
-      "timeout": "30s"
+      "permissions": [
+        {
+          "scope": "filesystem.read",
+          "target": "path"
+        }
+      ],
+      "timeout": "30s",
+      "implementation": "ael.capabilities.impl.filesystem:scan"
     },
     {
       "name": "filesystem.read",
@@ -28,33 +62,61 @@
       "description": "Read a text file.",
       "input": {
         "path": "Path",
-        "encoding": {"type": "String", "default": "utf-8"},
-        "max_bytes": {"type": "Int", "default": 10485760}
+        "encoding": {
+          "type": "String",
+          "default": "utf-8"
+        },
+        "max_bytes": {
+          "type": "Int",
+          "default": 10485760
+        }
       },
       "output": "FileContent",
       "effect": "read",
-      "permissions": [{"scope": "filesystem.read", "target": "path"}],
-      "timeout": "30s"
+      "permissions": [
+        {
+          "scope": "filesystem.read",
+          "target": "path"
+        }
+      ],
+      "timeout": "30s",
+      "implementation": "ael.capabilities.impl.filesystem:read"
     },
     {
       "name": "filesystem.exists",
       "version": "1.0.0",
       "description": "Whether a file or directory exists.",
-      "input": {"path": "Path"},
+      "input": {
+        "path": "Path"
+      },
       "output": "Bool",
       "effect": "read",
-      "permissions": [{"scope": "filesystem.read", "target": "path"}],
-      "timeout": "5s"
+      "permissions": [
+        {
+          "scope": "filesystem.read",
+          "target": "path"
+        }
+      ],
+      "timeout": "5s",
+      "implementation": "ael.capabilities.impl.filesystem:exists"
     },
     {
       "name": "filesystem.stat",
       "version": "1.0.0",
       "description": "Metadata of one file.",
-      "input": {"path": "Path"},
+      "input": {
+        "path": "Path"
+      },
       "output": "File",
       "effect": "read",
-      "permissions": [{"scope": "filesystem.read", "target": "path"}],
-      "timeout": "5s"
+      "permissions": [
+        {
+          "scope": "filesystem.read",
+          "target": "path"
+        }
+      ],
+      "timeout": "5s",
+      "implementation": "ael.capabilities.impl.filesystem:stat"
     },
     {
       "name": "filesystem.write",
@@ -63,13 +125,22 @@
       "input": {
         "path": "Path",
         "content": "String",
-        "overwrite": {"type": "Bool", "default": false}
+        "overwrite": {
+          "type": "Bool",
+          "default": false
+        }
       },
       "output": "WriteResult",
       "effect": "write",
       "idempotent": true,
-      "permissions": [{"scope": "filesystem.write", "target": "path"}],
-      "timeout": "30s"
+      "permissions": [
+        {
+          "scope": "filesystem.write",
+          "target": "path"
+        }
+      ],
+      "timeout": "30s",
+      "implementation": "ael.capabilities.impl.filesystem:write"
     },
     {
       "name": "filesystem.copy",
@@ -78,27 +149,45 @@
       "input": {
         "from": "Path",
         "to": "Path",
-        "overwrite": {"type": "Bool", "default": false}
+        "overwrite": {
+          "type": "Bool",
+          "default": false
+        }
       },
       "output": "WriteResult",
       "effect": "write",
       "idempotent": true,
       "permissions": [
-        {"scope": "filesystem.read", "target": "from"},
-        {"scope": "filesystem.write", "target": "to"}
+        {
+          "scope": "filesystem.read",
+          "target": "from"
+        },
+        {
+          "scope": "filesystem.write",
+          "target": "to"
+        }
       ],
-      "timeout": "60s"
+      "timeout": "60s",
+      "implementation": "ael.capabilities.impl.filesystem:copy"
     },
     {
       "name": "filesystem.delete",
       "version": "1.0.0",
       "description": "Delete a file. Cannot be undone.",
-      "input": {"path": "Path"},
+      "input": {
+        "path": "Path"
+      },
       "output": "Bool",
       "effect": "irreversible",
       "idempotent": true,
-      "permissions": [{"scope": "filesystem.delete", "target": "path"}],
-      "timeout": "10s"
+      "permissions": [
+        {
+          "scope": "filesystem.delete",
+          "target": "path"
+        }
+      ],
+      "timeout": "10s",
+      "implementation": "ael.capabilities.impl.filesystem:delete"
     }
   ]
 }

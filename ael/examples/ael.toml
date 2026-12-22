@@ -1,0 +1,15 @@
+# Policy for running the examples from this directory:
+#   cd examples && ael run summarize_documents.ael -i directory=data/docs
+# Workflows can only narrow these grants, never widen them.
+
+[permissions]
+"filesystem.read"  = ["data", "out"]
+"filesystem.write" = ["out"]
+
+[approvals]
+effects = ["irreversible", "external"]
+
+[limits]
+max_workers    = 4
+max_iterations = 100
+timeout        = "5m"

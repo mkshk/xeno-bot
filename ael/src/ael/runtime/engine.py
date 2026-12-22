@@ -8,11 +8,15 @@ semaphores (`gpu` defaults to 1). The first failure that is not declared
 that never started are marked CANCELLED.
 
 Node states: PENDING -> RUNNING -> SUCCEEDED | FAILED, or SKIPPED (branch not
-taken) or CANCELLED. WAITING_FOR_APPROVAL arrives with the policy layer (PR 5).
+taken) or CANCELLED; WAITING_FOR_APPROVAL while the approver decides.
+Permissions are narrowed (policy ∩ workflow ∩ callee) and checked against the
+actual argument values before every capability call; see docs/SECURITY.md.
 """
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 import time
 import uuid
 from collections import ChainMap
@@ -22,14 +26,18 @@ from typing import Any, Callable, Mapping
 
 from ..ir import IR_VERSION, iter_nodes, validate
 from ..plan import fmt
+from ..policy import Policy
 from .bindings import Bindings, CallContext, invoke
 from .errors import (AELRuntimeError, CapabilityError, ContractViolation, EvaluationError, ImplementationMissing,
-                     InputError, LimitExceeded, StepFailed, StepTimeout, VerificationFailed)
+                     InputError, LimitExceeded, PermissionDenied, StepFailed, StepTimeout, VerificationFailed)
+from ..permissions import PermissionSet
 from .evaluator import OUTCOME, Evaluator
 from .values import conforms
 
 PENDING, RUNNING, SUCCEEDED, FAILED, SKIPPED, CANCELLED = (
     "PENDING", "RUNNING", "SUCCEEDED", "FAILED", "SKIPPED", "CANCELLED")
+WAITING = "WAITING_FOR_APPROVAL"
+PERMS, READ_ONLY = "$perms", "$read_only"  # scope keys; `$` never occurs in AEL names
 TERMINAL = {SUCCEEDED, FAILED, SKIPPED, CANCELLED}
 
 
@@ -43,6 +51,10 @@ class RunOptions:
     keep_results: bool = True
     sleep: Callable[[float], Any] = asyncio.sleep  # injectable for tests
     on_event: Callable[[dict], None] | None = None
+    policy: Policy = field(default_factory=Policy.deny_all)
+    # asked before effects the policy marks for approval; returns True to approve. None denies.
+    approver: Callable[[dict], Any] | None = None
+    workdir: str = field(default_factory=os.getcwd)
 
 
 @dataclass
@@ -143,6 +155,8 @@ class _Run:
         self.t0 = time.monotonic()
         self.workers = asyncio.Semaphore(max(1, self.opts.max_workers))
         self.resources: dict[str, asyncio.Semaphore] = {}
+        self.approval_lock = asyncio.Lock()
+        self.policy = self.opts.policy
 
     # ------------------------------------------------------------ bookkeeping
     def now_ms(self) -> float:
@@ -202,7 +216,7 @@ class _Run:
                 raise ImplementationMissing("no implementation bound for " + ", ".join(missing))
             timeout = self.opts.timeout_ms / 1000 if self.opts.timeout_ms else None
             try:
-                outputs = await asyncio.wait_for(self.workflow(wf, inputs, ""), timeout)
+                outputs = await asyncio.wait_for(self.workflow(wf, inputs, "", self.policy.permissions), timeout)
             except asyncio.TimeoutError:
                 raise AELRuntimeError(f"the run exceeded its time limit of {self.opts.timeout_ms} ms",
                                       type="RunTimeout") from None
@@ -216,7 +230,7 @@ class _Run:
                                           "attempt": 0}
         finally:
             for rec in self.records.values():
-                if rec.state in (PENDING, RUNNING):
+                if rec.state in (PENDING, RUNNING, WAITING):
                     rec.state = CANCELLED
                     rec.finished_ms = self.now_ms()
         self.emit("run_finished", {"status": status, **({"error": error} if error else {})})
@@ -246,11 +260,22 @@ class _Run:
             out[name] = value
         return out
 
-    async def workflow(self, wf: dict, inputs: dict, prefix: str) -> dict:
+    async def workflow(self, wf: dict, inputs: dict, prefix: str, parent: PermissionSet) -> dict:
         if prefix.count("/") > self.opts.max_call_depth:
             raise AELRuntimeError("sub-workflow calls are nested too deeply", type="LimitExceeded")
         config = {k: self.evaluator.eval(v, {}) for k, v in wf["config"].items()}
-        scope = {"input": inputs, "config": config}
+        scope: dict[str, Any] = {"input": inputs, "config": config}
+        perms = self.narrow(wf["permissions"], scope, parent)
+        scope[PERMS] = perms
+        scope[READ_ONLY] = (wf["permissions"] or {}).get("preset") == "read_only"
+        for req in wf["requirements"]:
+            if not perms.has(req["scope"]):
+                why = ("the policy grants nothing for it" if not self.policy.permissions.has(req["scope"])
+                       else "the workflow's grants do not overlap with what is allowed here")
+                raise PermissionDenied(f"workflow {wf['name']} needs '{req['scope']}', but {why}"
+                                       + (f" (policy: {self.policy.source})" if self.policy.source else
+                                          " (no policy file: create ael.toml or pass --policy)"))
+        self.emit("permissions", {"workflow": wf["name"], "prefix": prefix, "granted": perms.to_dict()})
         values = await self.graph(wf["graph"], scope, prefix)
         full = ChainMap(values, scope)
         outputs: dict[str, Any] = {}
@@ -333,7 +358,7 @@ class _Run:
                 return values
             raise self.fail(rec, AELRuntimeError(f"unknown node kind {kind}", type="InternalError"))
         except asyncio.CancelledError:
-            if rec.state in (PENDING, RUNNING):
+            if rec.state in (PENDING, RUNNING, WAITING):
                 self.finish(rec, CANCELLED)
             raise
 
@@ -393,6 +418,45 @@ class _Run:
         return values
 
     # ------------------------------------------------------------ steps
+    def narrow(self, decl: dict | None, scope: Mapping[str, Any], parent: PermissionSet) -> PermissionSet:
+        """Permissions inside a workflow or agent: what the caller has, narrowed by what it declares."""
+        if decl is None or decl.get("preset") == "none":
+            return PermissionSet()
+        if "preset" in decl:  # read_only: effects are excluded statically and at run time
+            return parent
+        raw: dict[str, list[str]] = {}
+        for scope_name, items in decl["grants"].items():
+            values = []
+            for item in items:
+                value = self.evaluator.eval(item, scope)
+                if value is None:
+                    continue  # an optional input that was not given grants nothing
+                if not isinstance(value, str):
+                    raise InputError(f"permission {scope_name} needs strings, got {value!r}")
+                values.append(value)
+            raw[scope_name] = values
+        return parent.intersect(PermissionSet.from_values(raw, self.opts.workdir))
+
+    async def approve(self, node: dict, rec: NodeRecord, args: dict) -> None:
+        call = node["call"]
+        if not self.policy.needs_approval(call["name"], node["effect"]):
+            return
+        request = {"run_id": self.run_id, "node": rec.path, "capability": call["ref"], "effect": node["effect"],
+                   "args": _summarise(args)}
+        rec.state = WAITING
+        self.emit("approval_requested", request)
+        approved = False
+        if self.opts.approver is not None:
+            async with self.approval_lock:  # one question at a time
+                answer = self.opts.approver(request)
+                approved = bool(await answer if asyncio.iscoroutine(answer) else answer)
+        rec.state = RUNNING
+        if not approved:
+            self.emit("approval_denied", {"node": rec.path})
+            raise PermissionDenied(f"{call['ref']} ({node['effect']}) needs approval, which was not given",
+                                   type="ApprovalDenied")
+        self.emit("approval_granted", {"node": rec.path})
+
     async def step(self, node: dict, rec: NodeRecord, scope: Mapping[str, Any], prefix: str) -> dict:
         self.start(rec)
         sid = node["id"]
@@ -400,13 +464,21 @@ class _Run:
             args = {k: self.evaluator.eval(v, scope) for k, v in node["args"].items()}
         except EvaluationError as exc:
             raise self.fail(rec, exc) from None
+        if scope.get(READ_ONLY) and node["effect"] != "read":
+            raise self.fail(rec, PermissionDenied(f"{rec.call} has effect '{node['effect']}', which a read_only "
+                                                  "workflow may not use"))
+        if node["call"]["type"] == "capability":
+            try:
+                await self.approve(node, rec, args)
+            except PermissionDenied as exc:
+                raise self.fail(rec, exc) from None
         retry = node["retry"]
         attempts = max(1, retry["attempts"])
         types = self.doc.get("types", {})
         for attempt in range(1, attempts + 1):
             rec.attempts = attempt
             try:
-                result = await self.call(node, args, rec.path, attempt)
+                result = await self.call(node, args, rec.path, attempt, scope)
                 problem = conforms(result, node["result_type"], types, "result")
                 if problem:
                     raise ContractViolation(f"{rec.call} broke its contract: {problem}")
@@ -438,16 +510,20 @@ class _Run:
             delay = delay * (2 ** (attempt - 1))
         return min(delay, retry["max_delay_ms"])
 
-    async def call(self, node: dict, args: dict, path: str, attempt: int) -> Any:
+    async def call(self, node: dict, args: dict, path: str, attempt: int, scope: Mapping[str, Any]) -> Any:
         call = node["call"]
         timeout = node["timeout_ms"]
+        perms: PermissionSet = scope[PERMS]
         if call["type"] == "capability":
-            return await self.invoke_capability(call, args, path, attempt, timeout, node.get("resources", []))
+            return await self.invoke_capability(call, args, path, attempt, timeout, node.get("resources", []),
+                                                node["requirements"], perms)
         if call["type"] == "workflow":
-            return await self.subworkflow(call["name"], args, path, timeout)
+            return await self.subworkflow(call["name"], args, path, timeout, perms)
         agent = self.find_agent(call["name"], path)
         if agent.get("workflow"):
-            return await self.subworkflow(agent["workflow"], args, path, timeout)
+            narrowed = self.narrow(agent.get("permissions"), {"input": args}, perms) if agent.get("permissions") \
+                else perms
+            return await self.subworkflow(agent["workflow"], args, path, timeout, narrowed)
         raise ImplementationMissing(f"agent {call['name']} is model-backed; model-backed agents are not implemented "
                                     "yet (planned for PR 9)")
 
@@ -459,11 +535,12 @@ class _Run:
             return self.doc["agents"][name]
         raise AELRuntimeError(f"agent {name} is not in the IR", type="InternalError")
 
-    async def subworkflow(self, name: str, args: dict, path: str, timeout: int | None) -> dict:
+    async def subworkflow(self, name: str, args: dict, path: str, timeout: int | None, perms: PermissionSet) -> dict:
         sub = self.doc["workflows"][name]
         inputs = self.prepare_inputs(sub, args)
         try:
-            return await asyncio.wait_for(self.workflow(sub, inputs, f"{path}/"), timeout / 1000 if timeout else None)
+            return await asyncio.wait_for(self.workflow(sub, inputs, f"{path}/", perms),
+                                          timeout / 1000 if timeout else None)
         except asyncio.TimeoutError:
             raise StepTimeout(f"workflow {name} timed out after {timeout} ms", retryable=False) from None
         except StepFailed as exc:
@@ -472,12 +549,20 @@ class _Run:
                                   type=exc.error.type, retryable=False) from None
 
     async def invoke_capability(self, call: dict, args: dict, path: str, attempt: int, timeout: int | None,
-                                resources: list[str]) -> Any:
+                                resources: list[str], requirements: list[dict], perms: PermissionSet) -> Any:
         fn = self.rt.bindings.lookup(call["name"], call["version"])
         if fn is None:
             raise ImplementationMissing(f"no implementation bound for {call['ref']}")
+        for req in requirements:
+            targets = args.get(req["target"]) if req.get("target") else None
+            for target in (targets if isinstance(targets, list) else [targets]):
+                if not perms.allows(req["scope"], target, self.opts.workdir):
+                    on = f" on {target}" if target is not None else ""
+                    raise PermissionDenied(f"{call['ref']} needs {req['scope']}{on}, which is not granted "
+                                           f"(granted: {perms.describe(req['scope'])})")
         ctx = CallContext(self.run_id, path, call["ref"], attempt, self.emit,
-                          self.doc["capabilities"].get(call["ref"], {}))
+                          self.doc["capabilities"].get(call["ref"], {}), perms, self.opts.workdir,
+                          {"max_file_bytes": self.policy.max_file_bytes})
         sems = [self.resources.setdefault(r, asyncio.Semaphore(self.opts.resources.get(r, 1)))
                 for r in sorted(resources)]
         async with self.workers:
@@ -506,13 +591,23 @@ class _Run:
                 continue
             check = clause["check"]
             result = await self.invoke_capability(check, clause_args(self.evaluator, clause, scope), path, attempt,
-                                                  clause.get("timeout_ms"), [])
+                                                  clause.get("timeout_ms"), [], clause.get("requirements", []),
+                                                  scope[PERMS])
             if clause.get("expect") is not None:
                 ok = self.evaluator.eval(clause["expect"], ChainMap({"result": result}, scope))
                 if ok is not True:
                     raise VerificationFailed(f"check {check['name']} did not satisfy {fmt(clause['expect'])}")
             elif result is not True:
                 raise VerificationFailed(f"check {check['name']} returned {result!r}")
+
+
+def _summarise(args: dict) -> dict:
+    """Arguments for an approval prompt: long text shortened."""
+    out = {}
+    for k, v in args.items():
+        text = v if isinstance(v, str) else json.dumps(v, default=str)
+        out[k] = text if len(text) <= 200 else text[:197] + "..."
+    return out
 
 
 def clause_args(evaluator: Evaluator, clause: dict, scope: Mapping[str, Any]) -> dict:

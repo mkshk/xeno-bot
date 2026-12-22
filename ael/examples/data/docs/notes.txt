@@ -1,0 +1,1 @@
+Remember: verify results, never fail silently, and keep execution separate from reasoning.

@@ -204,8 +204,9 @@ capability declares (see CAPABILITIES.md).
 - `permissions: read_only` allows only `read` effects, and `permissions: none` allows no scoped capability (E0306).
 - Unknown scopes are E0302, and entries must be lists of strings or paths (E0308).
 
-*(planned: PR 5)* Checking the actual resource values against the granted lists,
-and narrowing everything to the trusted runtime policy.
+At run time, the grants are narrowed to the trusted policy, and the actual
+resource values are checked before every call (see SECURITY.md). A grant the
+policy does not cover simply has no effect.
 
 ## Expressions
 

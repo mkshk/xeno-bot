@@ -1,0 +1,4 @@
+# run output
+out/
+# the root .gitignore excludes data/ (Xeno runtime data); the example inputs are source
+!data/

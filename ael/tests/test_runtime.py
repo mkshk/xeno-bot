@@ -8,6 +8,7 @@ import pytest
 from ael.capabilities import Registry
 from ael.checker import check_source
 from ael.ir import lower
+from ael.policy import Policy
 from ael.runtime import Bindings, BindingError, MockProvider, RunOptions, Runtime
 from ael.runtime.errors import CapabilityError
 
@@ -35,6 +36,7 @@ def run(src, mocks=None, inputs=None, workflow=None, bindings=None, **opts):
         sleeps.append(round(s * 1000))
 
     opts.setdefault("sleep", fake_sleep)
+    opts.setdefault("policy", Policy.permissive(REG.scopes()))
     result = Runtime(doc, b, RunOptions(**opts)).run_sync(workflow or next(iter(doc["workflows"])), inputs or {})
     result.sleeps = sleeps
     return result
@@ -61,13 +63,13 @@ def test_examples_run_with_mocks(name, inputs):
     mocks = json.loads((ROOT / "examples" / "mocks" / f"{name}.json").read_text())
     r = run(src, mocks, inputs)
     assert r.ok, r.error
-    assert {"summarize_documents": {"report": "report.md", "count": 2},
+    assert {"summarize_documents": {"report": "out/report.md", "count": 2},
             "triage_invoices": {"needs_review": True},
             "compare_sources": {"same": True}}[name] == r.outputs
 
 
 def test_missing_implementation_refuses_to_start():
-    r = run(wf('step s { use filesystem.read path: "/d/a" } output { o = s.content }'))
+    r = run("schema S { v: Int } " + wf('step s { use data.extract text: "x" schema: S } output { o = s.v }', head=""))
     assert r.status == "failed" and r.error["type"] == "ImplementationMissing"
     assert not any(e["event"] == "node_started" for e in r.events)
 
@@ -172,7 +174,7 @@ def test_cancellation():
     MockProvider({"filesystem.read": {"result": FILE, "delay_ms": 5000}}).bind_into(b)
 
     async def main():
-        task = asyncio.create_task(Runtime(doc, b).run("w"))
+        task = asyncio.create_task(Runtime(doc, b, RunOptions(policy=Policy.permissive(REG.scopes()))).run("w"))
         await asyncio.sleep(0.05)
         task.cancel()
         return await task
@@ -214,7 +216,7 @@ def test_hazard_order_is_respected():
       step w1 { use filesystem.write path: "/o/x" content: "hi" }
       step r1 { use filesystem.read path: "/o/x" }
       output { o = r1.size }
-    """), {"filesystem.write": {"result": {"path": "/o/x", "bytes": 2, "created": True}, "delay_ms": 50},
+    """, head='permissions { filesystem.read: ["/o"]  filesystem.write: ["/o"] }'), {"filesystem.write": {"result": {"path": "/o/x", "bytes": 2, "created": True}, "delay_ms": 50},
            "filesystem.read": {"result": FILE}})
     assert r.ok
     assert r.nodes["r1"].started_ms >= r.nodes["w1"].finished_ms

@@ -1,0 +1,2 @@
+Local-first software keeps the primary copy of your data on your own machine.
+It works offline, stays fast, and does not depend on a vendor staying in business.

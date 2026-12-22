@@ -9,8 +9,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | 1 | Design docs, lexer, parser, typed AST, diagnostics, `ael check` (syntax only), `ael ast` | done (#4) |
 | 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | done (#6) |
 | 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | done (#7) |
-| 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | **this PR** |
-| 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | planned. **v0.1 acceptance criteria met here** |
+| 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | done (#8) |
+| 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | **this PR: v0.1** |
 | 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | planned |
 | 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector index | planned |
 | 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-AST fallback and an eval set | planned |
@@ -27,7 +27,7 @@ The v0.1 acceptance criteria are:
 - At least one real local capability.
 - A green test suite.
 
-PR 5 completes all of these. PRs 6–11 build on that release.
+PR 5 completes all of these. `tests/test_real_capabilities.py` runs the three examples against real files. PRs 6–11 build on that release.
 
 ## Research behind the design
 
@@ -56,7 +56,26 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 4 scope (this PR)
+## PR 5 scope (this PR): v0.1
+
+- `src/ael/policy.py`: the trusted `ael.toml`, which sets permissions (paths relative to the file), approvals, limits and resources. It is read from the current directory only; without one, everything is denied.
+- `src/ael/permissions.py`: permission sets with realpath-based path checks and intersection.
+- Runtime:
+  - effective permissions = policy ∩ workflow, then ∩ callee for sub-workflows and agents;
+  - a check before the run that every required scope is non-empty;
+  - checks on actual argument values before every call (`PermissionDenied`);
+  - a run-time `read_only` gate;
+  - approvals (`WAITING_FOR_APPROVAL`) through a pluggable approver.
+- Real capabilities:
+  - `filesystem.scan`, `read`, `exists`, `stat`, `write`, `copy` and `delete`: symlink-safe, atomic, idempotent writes, no silent overwrites;
+  - `document.extract_text` for text formats, HTML, and PDF (with the optional `pypdf`).
+- CLI: `ael run --policy/--yes`, an interactive approval prompt, policy limits, and `ael policy`.
+- Examples run for real from `examples/`, with `examples/ael.toml` and `examples/data/`.
+- Docs: SECURITY.md.
+
+Out of scope: persistence (PR 6) and model-backed capabilities (PR 7).
+
+## PR 4 scope
 
 - `src/ael/runtime/`:
   - an asyncio scheduler over the IR graphs, with worker and resource limits (`gpu` = 1);

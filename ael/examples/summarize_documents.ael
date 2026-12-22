@@ -5,11 +5,11 @@ workflow summarize_documents {
   input {
     directory: Path
     pattern: String = "*.txt"
-    report: Path = "report.md"
+    report: Path = "out/report.md"
   }
 
   permissions {
-    filesystem.read: [input.directory]
+    filesystem.read: [input.directory, input.report]
     filesystem.write: [input.report]
   }
 

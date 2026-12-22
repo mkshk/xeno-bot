@@ -15,7 +15,7 @@ workflow triage_invoices {
 
   permissions {
     filesystem.read: [input.invoice]
-    filesystem.write: ["./reviewed", "./filed"]
+    filesystem.write: ["out/reviewed", "out/filed"]
   }
 
   step text {
@@ -36,13 +36,13 @@ workflow triage_invoices {
     step flagged {
       use filesystem.copy
       from: input.invoice
-      to: "./reviewed/${data.vendor}.pdf"
+      to: "out/reviewed/${data.vendor}-${basename(input.invoice)}"
     }
   } else {
     step filed {
       use filesystem.copy
       from: input.invoice
-      to: "./filed/${data.vendor}.pdf"
+      to: "out/filed/${data.vendor}-${basename(input.invoice)}"
       on_failure: continue
     }
   }

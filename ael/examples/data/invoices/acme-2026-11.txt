@@ -1,0 +1,4 @@
+ACME Corp — Invoice 2026-11
+Bill to: Example Ltd
+Services: GPU maintenance, 12 hours
+Total due: 1450.00 USD
