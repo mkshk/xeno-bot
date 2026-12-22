@@ -190,6 +190,21 @@ function updateModelSelect() {
   if (current && list.some((m) => m.id === current)) select.value = current;
   else if (state.defaults[state.attach ? "vision" : "chat"]) select.value = state.defaults[state.attach ? "vision" : "chat"];
   updateThinkToggle();
+  warmSelectedModel();
+}
+
+/* Preload the picked model onto the GPU while the user is still typing, so
+   the first reply does not wait for a model load. Fire-and-forget. */
+let warmTimer = null;
+let lastWarmed = null;
+function warmSelectedModel() {
+  const modelId = $("model-select").value;
+  if (!modelId || !state.token || modelId === lastWarmed) return;
+  clearTimeout(warmTimer);
+  warmTimer = setTimeout(() => {
+    lastWarmed = modelId;
+    api("/api/models/warm", { method: "POST", body: { model_id: modelId } }).catch(() => { lastWarmed = null; });
+  }, 400);
 }
 
 /* Thinking: "optional" models get a user toggle (off = fast replies),
@@ -210,7 +225,7 @@ function updateThinkToggle() {
   else if (box.disabled === false && box.dataset.userSet !== "1") box.checked = false;
   $("think-text").textContent = mode === "always" ? "Thinks (always)" : "Think";
 }
-$("model-select").addEventListener("change", updateThinkToggle);
+$("model-select").addEventListener("change", () => { updateThinkToggle(); warmSelectedModel(); });
 $("think-toggle").addEventListener("change", (e) => { e.target.dataset.userSet = "1"; });
 
 function thinkingNode(text, summaryText, open) {

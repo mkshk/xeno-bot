@@ -1,6 +1,7 @@
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from app.api.deps import CurrentUser
 from app.core.runtime import Runtime, get_runtime
@@ -26,3 +27,20 @@ async def list_models(user: CurrentUser, runtime: Runtime = Depends(get_runtime)
         if spec.default:
             defaults[spec.capability] = spec.id
     return {"models": grouped, "defaults": defaults, "ollama_online": ollama_ok}
+
+
+class WarmRequest(BaseModel):
+    model_id: str
+
+
+@router.post("/warm", status_code=202)
+async def warm_model(body: WarmRequest, user: CurrentUser, runtime: Runtime = Depends(get_runtime)) -> dict[str, Any]:
+    """Preload a chat/vision model onto the GPU (the UI calls this when a model is picked).
+
+    Fire-and-forget: returns at once; skipped while a GPU task holds the lock.
+    """
+    if runtime.registry.get(body.model_id) is None:
+        raise HTTPException(status_code=404, detail=f"Unknown model id: {body.model_id}")
+    targets = runtime.warmer.targets_for(body.model_id)
+    started = runtime.warmer.warm(targets, reason=f"selected by user {user.id}") if targets else False
+    return {"model_id": body.model_id, "warming": started}

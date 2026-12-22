@@ -19,6 +19,7 @@ from app.services.ocr_client import OcrClient
 from app.services.ollama_client import OllamaClient
 from app.services.rate_limit import RateLimiter
 from app.services.storage import ObjectStorage, get_storage
+from app.services.warmup import ModelWarmer
 from app.services.workflows import WorkflowRenderer
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,7 @@ class Runtime:
     agent: AgentService
     workflows: WorkflowRenderer
     rate_limiter: RateLimiter
+    warmer: ModelWarmer
     background_tasks: set[asyncio.Task] = field(default_factory=set)
 
     def spawn(self, coro: Any) -> asyncio.Task:
@@ -49,6 +51,7 @@ class Runtime:
         return task
 
     async def shutdown(self) -> None:
+        await self.warmer.stop()
         await self.generation.shutdown()
         for task in list(self.background_tasks):
             task.cancel()
@@ -76,7 +79,8 @@ def build_runtime(
     scheduler = GpuScheduler(session_factory, monitor=monitor or get_gpu_monitor())
     embedder = EmbeddingService(ollama, registry)
     llm = LLMService(ollama, registry, session_factory=session_factory)
-    generation = GenerationService(comfyui, ollama, storage, scheduler, session_factory, registry, workflows)
+    warmer = ModelWarmer(ollama, registry, scheduler)
+    generation = GenerationService(comfyui, ollama, storage, scheduler, session_factory, registry, workflows, warmer=warmer)
     executor = ToolExecutor(session_factory, generation, llm, embedder, storage, scheduler, registry)
     agent = AgentService(llm, embedder, storage, scheduler, executor, session_factory, registry)
     return Runtime(
@@ -94,6 +98,7 @@ def build_runtime(
         agent=agent,
         workflows=workflows,
         rate_limiter=RateLimiter(settings.chat_rate_limit_per_minute),
+        warmer=warmer,
     )
 
 

@@ -28,7 +28,10 @@ class Settings(BaseSettings):
 
     ollama_base_url: str = "http://ollama:11434"
     ollama_timeout_s: float = 300.0
-    ollama_keep_alive: str = "10m"
+    # -1: keep the last model on the GPU until another needs the VRAM (no idle cold starts).
+    ollama_keep_alive: str = "-1"
+    # Preload the default chat + embedding models at startup and after ComfyUI jobs.
+    ollama_warmup: bool = True
 
     s3_endpoint_url: str = "http://seaweedfs-s3:8333"
     s3_access_key: str = "xeno"

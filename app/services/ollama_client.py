@@ -17,6 +17,14 @@ class OllamaError(RuntimeError):
     pass
 
 
+def keep_alive_value(value: str | int | None = None) -> str | int:
+    """Ollama keep_alive: a duration string ("10m") or seconds; -1 keeps the model loaded."""
+    value = settings.ollama_keep_alive if value is None else value
+    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        return int(value.strip())
+    return value
+
+
 @dataclass
 class ChatResult:
     content: str = ""
@@ -85,7 +93,7 @@ class OllamaClient:
             "messages": messages,
             "stream": False,
             "options": options or {},
-            "keep_alive": keep_alive if keep_alive is not None else settings.ollama_keep_alive,
+            "keep_alive": keep_alive_value(keep_alive),
         }
         if think is not None:
             body["think"] = think
@@ -120,7 +128,7 @@ class OllamaClient:
             "messages": messages,
             "stream": True,
             "options": options or {},
-            "keep_alive": keep_alive if keep_alive is not None else settings.ollama_keep_alive,
+            "keep_alive": keep_alive_value(keep_alive),
         }
         if think is not None:
             body["think"] = think
@@ -147,7 +155,10 @@ class OllamaClient:
         if not texts:
             return []
         response = await self._request(
-            "POST", "/api/embed", {"model": model, "input": texts}, timeout=timeout or 120.0
+            "POST",
+            "/api/embed",
+            {"model": model, "input": texts, "keep_alive": keep_alive_value()},
+            timeout=timeout or 120.0,
         )
         data = response.json()
         embeddings = data.get("embeddings")
@@ -193,18 +204,29 @@ class OllamaClient:
             logger.warning("Could not list Ollama models: %s", exc)
             return []
 
-    async def unload_all(self) -> None:
-        """Ask Ollama to drop every loaded model so ComfyUI can use the full GPU."""
-        loaded = await self.list_models()
-        running: list[str] = []
+    async def loaded_models(self) -> list[str]:
+        """Names of the models currently resident (GET /api/ps); [] if Ollama is unreachable."""
         try:
             async with self._client(timeout=10.0) as client:
                 response = await client.get("/api/ps")
             if response.status_code == 200:
-                running = [m.get("name") or m.get("model") for m in response.json().get("models", [])]
+                return [n for m in response.json().get("models", []) if (n := m.get("name") or m.get("model"))]
         except (httpx.HTTPError, ValueError):
-            running = []
-        names = [n for n in running if n] or [m.get("name") for m in loaded if m.get("name")]
+            pass
+        return []
+
+    async def preload(self, model: str, embedding: bool = False, timeout: float | None = None) -> None:
+        """Load a model onto the GPU without generating anything, kept for keep_alive."""
+        if embedding:
+            body: dict[str, Any] = {"model": model, "input": ["warmup"], "keep_alive": keep_alive_value()}
+            await self._request("POST", "/api/embed", body, timeout=timeout or 300.0)
+        else:
+            body = {"model": model, "keep_alive": keep_alive_value()}
+            await self._request("POST", "/api/generate", body, timeout=timeout or 300.0)
+
+    async def unload_all(self) -> list[str]:
+        """Drop every loaded model so ComfyUI can use the full GPU; returns what was resident."""
+        names = await self.loaded_models()
         for name in names:
             try:
                 await self._request(
@@ -215,6 +237,7 @@ class OllamaClient:
                 )
             except OllamaError as exc:
                 logger.debug("Unloading %s failed: %s", name, exc)
+        return names
 
     async def health(self) -> bool:
         try:

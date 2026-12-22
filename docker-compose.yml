@@ -57,20 +57,39 @@ services:
       start_period: 20s
 
   ollama:
-    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    build:
+      context: .
+      dockerfile: docker/ollama/Dockerfile
+      args:
+        OLLAMA_VERSION: ${OLLAMA_VERSION:-latest}
+    image: xeno/ollama:latest
     container_name: xeno-ollama
     restart: unless-stopped
     logging: *default-logging
     deploy: *gpu
     environment:
       OLLAMA_HOST: 0.0.0.0:11434
-      # One model resident at a time on an 8 GB card; the API's GPU scheduler
-      # unloads it before ComfyUI jobs.
-      OLLAMA_MAX_LOADED_MODELS: "1"
+      # Two resident models: the chat/vision model plus the small embedding
+      # model that every chat message uses for memory search. With one slot the
+      # embedding call evicted the chat model, so each message paid two loads.
+      # Ollama still evicts when a second large model does not fit in VRAM, and
+      # the API's GPU scheduler unloads everything before ComfyUI jobs.
+      OLLAMA_MAX_LOADED_MODELS: "2"
       OLLAMA_NUM_PARALLEL: "1"
       OLLAMA_FLASH_ATTENTION: "1"
       OLLAMA_KV_CACHE_TYPE: q8_0
-      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-10m}
+      # Keep the last model on the GPU until something else needs the VRAM:
+      # no idle cold starts.
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:--1}
+      # Model-load mode forced by docker/ollama/llama-server-wrapper.sh: dio
+      # (direct I/O into pinned buffers) loads ~10x faster than mmap on WSL2.
+      XENO_LOAD_MODE: ${OLLAMA_LOAD_MODE:-dio}
+      # Ollama's CUDA kernels are JIT-compiled for this GPU on first use. The
+      # default cache lives inside the container (lost on every recreate) and
+      # is capped below what several models need, so loads and first tokens
+      # stalled for a minute or more. Persist it next to the models, at 4 GiB.
+      CUDA_CACHE_PATH: /root/.ollama/cuda-cache
+      CUDA_CACHE_MAXSIZE: "4294967296"
     volumes:
       - ${XENO_DATA_DIR}/ollama:/root/.ollama
     ports:

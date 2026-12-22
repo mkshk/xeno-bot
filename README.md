@@ -97,7 +97,7 @@ All services talk over the `xeno-net` bridge network. The API also serves the bu
 | Service | Port | Description |
 |---------|------|-------------|
 | PostgreSQL | 5432 | `pgvector/pgvector:pg16`; users, conversations, memories, documents, chunks, jobs and GPU lock state |
-| Ollama | 11434 | Chat LLMs, vision models and embeddings; one model resident at a time (`OLLAMA_MAX_LOADED_MODELS=1`) |
+| Ollama | 11434 | Chat LLMs, vision models and embeddings; built from `docker/ollama/` (fast-load wrapper). The chat model and the embedding model stay resident together (`OLLAMA_MAX_LOADED_MODELS=2`, `OLLAMA_KEEP_ALIVE=-1`) |
 | ComfyUI | 8188 | Headless image/video engine (no GUI) driven by workflow JSON in `config/workflows/`; upstream ComfyUI `v0.49.0` on torch 2.11 / CUDA 13. Extra flags via `COMFYUI_EXTRA_ARGS` (e.g. `--lowvram`) |
 | SeaweedFS S3 | 8333 | Local S3-compatible object storage (`xeno-files` bucket); credentials come from `.env` |
 | OCR | 8100 | PaddleOCR-VL-1.6 document parsing (`/health`, `/parse`) on CPU, so it never competes for VRAM |
@@ -188,6 +188,19 @@ GPU memory: 8 GB VRAM (RTX 3070)
 System RAM: ~14 GiB visible to Docker by default (see *Hosting* → Memory)
 
 A database-backed GPU lock (`gpu_lock`) ensures only one GPU-heavy task runs at a time. Long tasks such as video generation hold the lock for their duration, so new chat or generation requests wait or are rejected until it is released. Models are loaded sequentially to avoid OOM errors.
+
+### GPU warm start
+
+Inference on the 3070 runs at the expected speed (~45-60 tok/s for 7-9B Q4 models); what made replies feel slow was *loading* models. Measured on this WSL2 laptop, and fixed:
+
+| Cause | Before | Fix |
+|---|---|---|
+| llama.cpp's default mmap load under WSL2 copies pageable memory to the GPU at ~0.3 GB/s | 60-130 s per 5-6 GB model | `docker/ollama/llama-server-wrapper.sh` forces `--load-mode dio` (direct I/O into pinned buffers): 4-10 s. `OLLAMA_LOAD_MODE=passthrough` turns it off |
+| CUDA kernels JIT-compiled into a cache inside the container, lost on every recreate | first load/tokens stalled ~1 min after each restart | `CUDA_CACHE_PATH` on the data mount, 4 GiB |
+| Every chat message embeds its query for memory search; with one model slot that evicted the chat model | two model loads per message | `OLLAMA_MAX_LOADED_MODELS=2` (chat + 1 GB embedding model fit together) |
+| Idle models unloaded after 10 min | cold first message | `OLLAMA_KEEP_ALIVE=-1`; Ollama still evicts when another model needs the VRAM |
+
+The API also preloads models (`app/services/warmup.py`, disable with `OLLAMA_WARMUP=false`): the default chat + embedding models at startup, the model picked in the UI before you send (`POST /api/models/warm`), and whatever was loaded before a ComfyUI job once that job releases the GPU. Preloads never take the GPU lock and skip while a GPU task holds it; generation jobs wait for an in-flight preload before freeing VRAM. Result: first token ~0.7 s on a warm model, ~5-13 s when switching to another chat model.
 
 ## Project Structure
 

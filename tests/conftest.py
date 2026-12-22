@@ -8,6 +8,7 @@ _TEST_DB_DIR = tempfile.mkdtemp(prefix="xeno-tests-")
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_TEST_DB_DIR}/test.db"
 os.environ["APP_ENV"] = "test"
 os.environ["JWT_SECRET"] = "test-secret-key-that-is-long-enough-32bytes"
+os.environ["OLLAMA_WARMUP"] = "false"  # tests enable the warmer explicitly
 
 import httpx  # noqa: E402
 import pytest_asyncio  # noqa: E402

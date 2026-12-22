@@ -51,6 +51,8 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             await active_runtime.generation.recover()
         except Exception as exc:  # noqa: BLE001 - never block startup on recovery
             logger.exception("Generation job recovery failed: %s", exc)
+        # Preload the default chat + embedding models so the first chat is not cold.
+        active_runtime.warmer.warm(reason="startup")
         try:
             await active_runtime.storage.ensure_bucket()
         except Exception as exc:  # noqa: BLE001 - storage may come up slightly later

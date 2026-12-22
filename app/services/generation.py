@@ -18,6 +18,7 @@ from app.services.comfyui import ComfyUIClient, ComfyUIError, ComfyUITimeout
 from app.services.gpu_scheduler import GpuLease, GpuScheduler
 from app.services.ollama_client import OllamaClient
 from app.services.storage import ObjectStorage
+from app.services.warmup import ModelWarmer
 from app.services.workflows import WorkflowError, WorkflowRenderer
 
 logger = logging.getLogger(__name__)
@@ -113,8 +114,10 @@ class GenerationService:
         session_factory: async_sessionmaker[AsyncSession],
         registry: ModelRegistry | None = None,
         workflows: WorkflowRenderer | None = None,
+        warmer: ModelWarmer | None = None,
     ):
         self.comfyui = comfyui
+        self.warmer = warmer
         self.ollama = ollama
         self.storage = storage
         self.scheduler = scheduler
@@ -122,6 +125,7 @@ class GenerationService:
         self.registry = registry or get_registry()
         self.workflows = workflows or WorkflowRenderer()
         self._running: dict[str, asyncio.Task] = {}
+        self._rewarm_tasks: set[asyncio.Task] = set()
         self._stopping = False
 
     def build_workflow(
@@ -225,9 +229,12 @@ class GenerationService:
             upload_name = self._image_filename(str(job.id), image_content_type)
             image_name = await self.comfyui.upload_image(image_bytes, upload_name, image_content_type or "image/png")
         workflow = self.build_workflow(spec, job.prompt, job.params or {}, str(job.id), image_name=image_name)
-        # Free the GPU from Ollama's LLM before diffusion runs.
+        # Free the GPU from Ollama's LLM before diffusion runs (after any
+        # in-flight preload, which would otherwise reload it mid-job).
         await self._update(job.id, stage="freeing GPU")
-        await self.ollama.unload_all()
+        if self.warmer is not None:
+            await self.warmer.quiesce()
+        restore = await self.ollama.unload_all()
         try:
             prompt_id = await self.comfyui.submit(workflow)
             # Persist immediately: a restarted API finds the ComfyUI prompt by this id.
@@ -238,10 +245,35 @@ class GenerationService:
         finally:
             if not self._stopping:
                 await self.comfyui.free(unload_models=True, free_memory=True)
+                self._rewarm(restore)
         job.duration_ms = int((time.monotonic() - started) * 1000)
         job.gpu_seconds = round(time.monotonic() - started, 2)
         job.finished_at = datetime.now(timezone.utc)
         return job
+
+    def _rewarm(self, tags: list[str]) -> None:
+        """Bring back the chat models the job evicted, so the next message is not cold.
+
+        Runs once the GPU lock is released (the warmer skips while it is held).
+        """
+        if self.warmer is None:
+            return
+        targets = self.warmer.targets_from_tags(tags or []) or self.warmer.default_targets()
+
+        async def _after_release() -> None:
+            for _ in range(60):
+                await asyncio.sleep(1.0)
+                try:
+                    locked = (await self.scheduler.status()).get("locked")
+                except Exception:  # noqa: BLE001 - try again next second
+                    continue
+                if not locked:
+                    self.warmer.warm(targets, reason="after generation")
+                    return
+
+        task = asyncio.create_task(_after_release())
+        self._rewarm_tasks.add(task)
+        task.add_done_callback(self._rewarm_tasks.discard)
 
     async def _update(self, job_id: UUID, **values: Any) -> None:
         """Write progress fields in their own short transaction."""
@@ -475,7 +507,7 @@ class GenerationService:
 
     async def shutdown(self) -> None:
         self._stopping = True
-        tasks = list(self._running.values())
+        tasks = list(self._running.values()) + list(self._rewarm_tasks)
         for task in tasks:
             task.cancel()
         if tasks:
@@ -571,6 +603,7 @@ class GenerationService:
                 entry = await self._await_prompt(job.id, job.kind, job.prompt_id or "", self._node_types_for(job))
                 await self._finish_recovered(job, entry)
                 await self.comfyui.free(unload_models=True, free_memory=True)
+            self._rewarm([])
         except asyncio.CancelledError:
             if not self._stopping:
                 await self._mark_cancelled(job.id)
