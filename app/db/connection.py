@@ -11,15 +11,33 @@ from app.db.models import Base, SCHEMA
 def build_engine(database_url: str | None = None) -> AsyncEngine:
     url = database_url or settings.database_url
     if url.startswith("sqlite"):
+        db_path = url.split(":///", 1)[1] if ":///" in url else ""
+        in_memory = db_path in ("", ":memory:")
+        # An in-memory DB exists per connection, so it must be a single shared
+        # connection (StaticPool). A file DB gets a real pool: like Postgres,
+        # each concurrent session has its own connection and transaction.
         engine = create_async_engine(
             url,
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
+            connect_args={"check_same_thread": False, "timeout": 30},
+            **({"poolclass": StaticPool} if in_memory else {}),
         )
+
+        # SQLite has no schemas: attach a database named like the schema. For a
+        # file DB use a sibling file so every pooled connection sees it.
+        attach_target = ":memory:" if in_memory else f"{db_path}-{SCHEMA}.db"
 
         @event.listens_for(engine.sync_engine, "connect")
         def _attach_schema(dbapi_conn, _record):
-            dbapi_conn.execute(f"ATTACH DATABASE ':memory:' AS {SCHEMA}")
+            dbapi_conn.execute(f"ATTACH DATABASE '{attach_target}' AS {SCHEMA}")
+            # SQLite only backs tests/dev: durability is not needed, and fsync on
+            # every commit makes timing-sensitive tests crawl on a busy disk.
+            # WAL lets readers run alongside a writer; busy_timeout makes
+            # concurrent writers wait for each other instead of failing.
+            dbapi_conn.execute("PRAGMA busy_timeout=30000")
+            for db in ("main", SCHEMA):
+                dbapi_conn.execute(f"PRAGMA {db}.synchronous=OFF")
+                if not in_memory:
+                    dbapi_conn.execute(f"PRAGMA {db}.journal_mode=WAL")
             dbapi_conn.execute("PRAGMA foreign_keys=ON")
 
         return engine

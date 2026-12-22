@@ -1,8 +1,10 @@
 import asyncio
+import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Optional
 
 import httpx
 
@@ -17,6 +19,54 @@ class ComfyUIError(RuntimeError):
 
 class ComfyUITimeout(ComfyUIError):
     pass
+
+
+# Human-readable stage for the node class ComfyUI reports as executing.
+_STAGE_BY_CLASS = (
+    (("Loader", "LoadImage", "Load"), "loading models"),
+    (("CLIPTextEncode", "TextEncode"), "encoding prompt"),
+    (("KSampler", "Sampler", "SamplerCustom"), "sampling"),
+    (("VAEDecode", "Decode"), "decoding"),
+    (("Save", "Preview", "CreateVideo"), "saving"),
+)
+
+
+def stage_for_class(class_type: str | None) -> str:
+    if not class_type:
+        return "running"
+    for needles, stage in _STAGE_BY_CLASS:
+        if any(n in class_type for n in needles):
+            return stage
+    return "running"
+
+
+def progress_update(message: dict[str, Any], prompt_id: str, node_types: dict[str, str]) -> Optional[dict[str, Any]]:
+    """Translate one ComfyUI websocket event into {stage, progress} for our job.
+
+    Returns None for events about other prompts or ones that carry no news.
+    `progress` is the fraction of the current node (sampler steps), or None.
+    """
+    kind = message.get("type")
+    data = message.get("data") or {}
+    if data.get("prompt_id") not in (None, prompt_id):
+        return None
+    if kind == "execution_start" and data.get("prompt_id") == prompt_id:
+        return {"stage": "starting", "progress": None}
+    if kind == "executing" and data.get("prompt_id") == prompt_id:
+        node = data.get("node")
+        if node is None:
+            return {"stage": "finishing", "progress": None}
+        return {"stage": stage_for_class(node_types.get(str(node))), "progress": None}
+    if kind == "progress" and data.get("prompt_id") == prompt_id:
+        total = data.get("max") or 0
+        value = data.get("value") or 0
+        if total <= 0:
+            return None
+        stage = stage_for_class(node_types.get(str(data.get("node"))))
+        if stage == "running":
+            stage = "sampling"
+        return {"stage": f"{stage} {value}/{total}", "progress": max(0.0, min(1.0, value / total))}
+    return None
 
 
 @dataclass
@@ -145,6 +195,67 @@ class ComfyUIClient:
         if not files:
             raise ComfyUIError("ComfyUI finished but produced no output files")
         return prompt_id, files
+
+    async def prompt_state(self, prompt_id: str) -> tuple[str, Optional[dict[str, Any]]]:
+        """Where a prompt stands: done | error | running | pending | missing.
+
+        For "done" the history entry is returned; for "error" a dict with the message.
+        """
+        async with self._client(timeout=15.0) as client:
+            response = await client.get(f"/history/{prompt_id}")
+            if response.status_code == 200:
+                entry = response.json().get(prompt_id)
+                if entry:
+                    status = entry.get("status", {})
+                    if status.get("status_str") == "error":
+                        messages = status.get("messages", [])
+                        return "error", {"message": str(messages[-1]) if messages else "unknown error"}
+                    if status.get("completed") or entry.get("outputs"):
+                        return "done", entry
+            response = await client.get("/queue")
+        if response.status_code >= 400:
+            raise ComfyUIError(f"ComfyUI /queue failed: {response.status_code}")
+        queue = response.json()
+        for state, key in (("running", "queue_running"), ("pending", "queue_pending")):
+            if any(len(item) > 1 and item[1] == prompt_id for item in queue.get(key, [])):
+                return state, None
+        return "missing", None
+
+    async def delete_queued(self, prompt_id: str) -> None:
+        try:
+            async with self._client(timeout=10.0) as client:
+                await client.post("/queue", json={"delete": [prompt_id]})
+        except httpx.HTTPError as exc:
+            logger.warning("ComfyUI queue delete failed: %s", exc)
+
+    async def watch_progress(
+        self,
+        prompt_id: str,
+        node_types: dict[str, str],
+        on_update: Callable[[dict[str, Any]], Awaitable[None]],
+    ) -> None:
+        """Stream progress events for prompt_id until cancelled. Best effort:
+        connection problems only mean the UI shows less detail."""
+        import websockets
+
+        url = self.base_url.replace("http://", "ws://").replace("https://", "wss://") + f"/ws?clientId={self.client_id}"
+        while True:
+            try:
+                async with websockets.connect(url, max_size=None, open_timeout=10) as ws:
+                    async for raw in ws:
+                        if isinstance(raw, bytes):  # binary preview frames
+                            continue
+                        try:
+                            update = progress_update(json.loads(raw), prompt_id, node_types)
+                        except (ValueError, TypeError):
+                            continue
+                        if update is not None:
+                            await on_update(update)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("ComfyUI progress socket dropped (%s); retrying", exc)
+            await asyncio.sleep(2.0)
 
     async def interrupt(self) -> None:
         try:

@@ -159,6 +159,20 @@ class GpuScheduler:
             await session.commit()
             return True
 
+    async def reset(self) -> bool:
+        """Clear the lock unconditionally. Only for API startup: the API is the
+        single process that takes this lock, so any holder at boot belongs to a
+        process that no longer exists."""
+        async with self.session_factory() as session:
+            result = await session.execute(
+                update(GPULock)
+                .where(GPULock.id == 1, GPULock.holder.is_not(None))
+                .values(holder=None, task_id=None, kind=None, label=None, expires_at=None, expires_ts=None,
+                        released_at=datetime.now(timezone.utc))
+            )
+            await session.commit()
+            return result.rowcount == 1
+
     async def reap_expired(self) -> bool:
         now_ts = self.clock()
         async with self.session_factory() as session:

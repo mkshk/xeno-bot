@@ -7,6 +7,8 @@ fastapi==0.168.3
 uvicorn[standard]==0.58.0
 python-multipart==0.0.37
 httpx==0.29.0
+# ComfyUI progress events (job stage / step counter)
+websockets==17.4
 
 # Database
 sqlalchemy==2.1.10

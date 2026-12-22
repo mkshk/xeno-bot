@@ -97,7 +97,7 @@ All services talk over the `xeno-net` bridge network. The API also serves the bu
 | Service | Port | Description |
 |---------|------|-------------|
 | PostgreSQL | 5432 | `pgvector/pgvector:pg16`; users, conversations, memories, documents, chunks, jobs and GPU lock state |
-| Ollama | 11434 | Chat LLMs, vision models and embeddings; one model resident at a time (`OLLAMA_MAX_LOADED_MODELS=1`) |
+| Ollama | 11434 | Chat LLMs, vision models and embeddings; built from `docker/ollama/` (fast-load wrapper). The chat model and the embedding model stay resident together (`OLLAMA_MAX_LOADED_MODELS=2`, `OLLAMA_KEEP_ALIVE=-1`) |
 | ComfyUI | 8188 | Headless image/video engine (no GUI) driven by workflow JSON in `config/workflows/`; upstream ComfyUI `v0.49.0` on torch 2.11 / CUDA 13. Extra flags via `COMFYUI_EXTRA_ARGS` (e.g. `--lowvram`) |
 | SeaweedFS S3 | 8333 | Local S3-compatible object storage (`xeno-files` bucket); credentials come from `.env` |
 | OCR | 8100 | PaddleOCR-VL-1.6 document parsing (`/health`, `/parse`) on CPU, so it never competes for VRAM |
@@ -157,8 +157,10 @@ All `/api/*` routes except `/api/auth/register` and `/api/auth/login` require a 
 
 Models are configured in `config/models.yaml` (all <= 13B, quantised or offloaded for 8 GB VRAM):
 
-- **Chat** (Ollama): `qwen3:8b` (default), `qwen3:4b`, `llama3.1:8b`, `gemma3:4b`, `qwen2.5-coder:7b`
-- **Vision** (Ollama): `qwen2.5vl:7b` (default), `qwen2.5vl:3b`, `gemma3:4b-vision`
+- **Chat** (Ollama): `qwen3.5:9b` (default, Q4_K_M), `qwen3.5:4b` (Q8_0), `qwen3:8b` (Q4_K_M), `deepseek-r1:8b` (Q4_K_M, always reasons), `gemma4:e4b` (Q4_K_M), `ministral-3:8b` (Q4_K_M, documents), `qwen2.5-coder:7b` (Q4_K_M, code), plus `qwen3:4b`, `llama3.1:8b`, `gemma3:4b`
+- **Vision** (Ollama): `qwen3.5:9b-vision` (default: the default chat model's tag, so images need no model switch), `qwen3-vl:8b` (Q4_K_M), `ministral-3:8b-vision`, `gemma4:e4b-vision`, `qwen2.5vl:7b`, `qwen2.5vl:3b`, `gemma3:4b-vision`
+
+Each entry's `model` is an explicit quantisation tag (e.g. `qwen3.5:9b-q4_K_M`), so a pull never silently changes precision. `thinking` marks reasoning models: `optional` (hybrid; the chat UI shows a **Think** toggle, off by default, and agent/JSON calls never think), `always` (e.g. DeepSeek-R1) or `none`. Reasoning is streamed as `thinking` SSE events, shown as a collapsible "Thought process" and stored in the message's `meta.thinking`.
 - **Embeddings** (Ollama, 1024-dim): `qwen3-embedding:0.6b` (default), `bge-m3`
 - **Image** (ComfyUI): `sd15` (default, t2i + i2i), `epicrealism`, `sdxl-turbo`
 - **Video** (ComfyUI): `wan22-ti2v-5b` (default, t2v + i2v), `wan21-t2v-1.3b`, `ltx-video-2b` (t2v + i2v)
@@ -186,6 +188,33 @@ GPU memory: 8 GB VRAM (RTX 3070)
 System RAM: ~14 GiB visible to Docker by default (see *Hosting* → Memory)
 
 A database-backed GPU lock (`gpu_lock`) ensures only one GPU-heavy task runs at a time. Long tasks such as video generation hold the lock for their duration, so new chat or generation requests wait or are rejected until it is released. Models are loaded sequentially to avoid OOM errors.
+
+### GPU warm start
+
+Inference on the 3070 runs at the expected speed (~45-60 tok/s for 7-9B Q4 models); what made replies feel slow was *loading* models. Measured on this WSL2 laptop, and fixed:
+
+| Cause | Before | Fix |
+|---|---|---|
+| llama.cpp's default mmap load under WSL2 copies pageable memory to the GPU at ~0.3 GB/s | 60-130 s per 5-6 GB model | `docker/ollama/llama-server-wrapper.sh` forces `--load-mode dio` (direct I/O into pinned buffers): 4-10 s. `OLLAMA_LOAD_MODE=passthrough` turns it off |
+| CUDA kernels JIT-compiled into a cache inside the container, lost on every recreate | first load/tokens stalled ~1 min after each restart | `CUDA_CACHE_PATH` on the data mount, 4 GiB |
+| Every chat message embeds its query for memory search; with one model slot that evicted the chat model | two model loads per message | `OLLAMA_MAX_LOADED_MODELS=2` (chat + 1 GB embedding model fit together) |
+| Idle models unloaded after 10 min | cold first message | `OLLAMA_KEEP_ALIVE=-1`; Ollama still evicts when another model needs the VRAM |
+
+The API also preloads models (`app/services/warmup.py`, disable with `OLLAMA_WARMUP=false`): the default chat + embedding models at startup, the model picked in the UI before you send (`POST /api/models/warm`), and whatever was loaded before a ComfyUI job once that job releases the GPU. Preloads never take the GPU lock and skip while a GPU task holds it; generation jobs wait for an in-flight preload before freeing VRAM. Result: first token ~0.7 s on a warm model, ~5-13 s when switching to another chat model.
+
+### Prompt caching and token accounting
+
+llama.cpp reuses the KV cache for the longest **exact prefix** a prompt shares with an earlier one (the same rule as hosted prompt caching): a cached token costs ~0.05 ms instead of ~0.7 ms to process. Xeno builds prompts to maximise that:
+
+- **Layout, most to least stable** (`app/services/chat_context.py`): a static system prompt, then the history, then the new user turn carrying this turn's memory hits and document excerpts. (They used to sit in the system prompt, so the first tokens changed on every message and nothing was reused.)
+- **History by token budget, not message count**: it fills the model's context window minus reserves for the reply and the new turn, and drops the oldest messages `CHAT_HISTORY_STEP` (8) at a time, so the prefix stays identical between drops.
+- **Fixed context per model**: `context` in `config/models.yaml` is sent as `num_ctx` with every request for that tag (a different value reloads the model); the values were measured to keep each model 100% on the GPU beside the embedding model.
+- **Cache tiers**: the live conversation's KV in VRAM; recent prompts in RAM (`OLLAMA_PROMPT_CACHE_RAM_MIB`, default 2048, LRU), so returning to another conversation or repeating a long document is also a hit.
+- **Keeping it warm (TTL)**: the cache dies with the model. After startup, after a ComfyUI job, and when you open a conversation or pick a model, the API replays the conversation's prefix with `num_predict=1` (`POST /api/chat/prime`). Automatic re-priming covers conversations active within `PROMPT_CACHE_TTL_S` (default 1800 s), up to 2, on one model.
+
+Every reply records Claude-API-style usage in `meta.usage` (shown under each reply in the UI; hover for details): `prompt_tokens` = `input_tokens` (processed) + `cache_read_tokens`, `output_tokens`, time to first token, prompt/generation speed and model load time. `GET /api/usage?days=30` totals them per model with the cache hit rate.
+
+Measured (Qwen3.5 9B, ~1.5k-token conversation): follow-up turns 90-98% cached with first token in 0.2-0.3 s; after switching to another model and back, the re-primed conversation was 98% cached (first token 0.19 s) instead of a full re-read.
 
 ## Project Structure
 

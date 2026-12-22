@@ -112,10 +112,20 @@ async def generate_video(body: GenerationRequest, user: CurrentUser, session: Db
 
 
 @jobs_router.get("")
-async def list_jobs(user: CurrentUser, session: DbSession, kind: Optional[str] = None, limit: int = 50) -> list[dict[str, Any]]:
+async def list_jobs(
+    user: CurrentUser,
+    session: DbSession,
+    kind: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """`status` is a job status, a comma-separated list, or `active` (queued + running)."""
     stmt = select(GenerationJob).where(GenerationJob.user_id == user.id)
     if kind:
         stmt = stmt.where(GenerationJob.kind == kind)
+    if status:
+        wanted = ["queued", "running"] if status == "active" else [s.strip() for s in status.split(",") if s.strip()]
+        stmt = stmt.where(GenerationJob.status.in_(wanted))
     jobs = (
         await session.execute(stmt.order_by(GenerationJob.created_at.desc()).limit(max(1, min(200, limit))))
     ).scalars().all()

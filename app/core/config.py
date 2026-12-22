@@ -28,7 +28,23 @@ class Settings(BaseSettings):
 
     ollama_base_url: str = "http://ollama:11434"
     ollama_timeout_s: float = 300.0
-    ollama_keep_alive: str = "10m"
+    # -1: keep the last model on the GPU until another needs the VRAM (no idle cold starts).
+    ollama_keep_alive: str = "-1"
+    # Preload the default chat + embedding models at startup and after ComfyUI jobs.
+    ollama_warmup: bool = True
+    # Prompt (KV) cache: conversations active within this many seconds are
+    # re-primed after their model was reloaded (startup, after a ComfyUI job, a
+    # model switch), so the next message reuses the cache instead of re-reading
+    # the whole history. At most prompt_cache_prime_max conversations per event.
+    prompt_cache_ttl_s: int = 1800
+    prompt_cache_prime_max: int = 2
+    # Chat prompt budget (tokens): kept free for the reply, and for the new turn
+    # (question + memories + document excerpts); history fills the rest of the
+    # model's context window, dropping the oldest messages chat_history_step at
+    # a time so the cached prefix stays stable between drops.
+    chat_reserve_output_tokens: int = 1024
+    chat_reserve_turn_tokens: int = 1536
+    chat_history_step: int = 8
 
     s3_endpoint_url: str = "http://seaweedfs-s3:8333"
     s3_access_key: str = "xeno"
@@ -38,6 +54,8 @@ class Settings(BaseSettings):
 
     comfyui_base_url: str = "http://comfyui:8188"
     comfyui_timeout_s: float = 1800.0
+    # Video on an 8 GB card with weight offloading can take well over 30 minutes.
+    comfyui_video_timeout_s: float = 3 * 3600.0
     comfyui_poll_interval_s: float = 1.0
     comfyui_client_id: str = "xeno-api"
 

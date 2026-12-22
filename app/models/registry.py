@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, Field
@@ -18,8 +18,14 @@ class ModelSpec(BaseModel):
     default: bool = False
     fallback: Optional[str] = None
     dimension: Optional[int] = None
+    # Context window (num_ctx) sent to Ollama with every request for this tag.
     context: Optional[int] = None
     tools: bool = False
+    # Reasoning ("thinking") support as served by Ollama:
+    #   none     - model cannot think; never send the flag
+    #   optional - hybrid model; off unless the user asks (fast replies by default)
+    #   always   - reasoning model; thinks on every request
+    thinking: Literal["none", "optional", "always"] = "none"
     workflow: Optional[str] = None
     img2img_workflow: Optional[str] = None
     supports_t2i: bool = False
@@ -28,6 +34,23 @@ class ModelSpec(BaseModel):
     supports_i2v: bool = False
     files: dict[str, str] = Field(default_factory=dict)
     defaults: dict[str, Any] = Field(default_factory=dict)
+
+
+DEFAULT_NUM_CTX = 4096
+
+
+def num_ctx(spec: "ModelSpec") -> int:
+    """The context window to request; constant per Ollama tag so it never forces a reload."""
+    return int(spec.context or DEFAULT_NUM_CTX)
+
+
+def think_flag(spec: "ModelSpec", requested: Optional[bool] = None) -> Optional[bool]:
+    """Value for Ollama's `think` field, or None to leave it out."""
+    if spec.thinking == "always":
+        return True
+    if spec.thinking == "optional":
+        return bool(requested)
+    return None
 
 
 class ModelRegistry:
