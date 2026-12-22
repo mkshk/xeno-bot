@@ -31,7 +31,7 @@ workflow summarize_documents {
     }
   }
 
-  let body = join(text, "\n\n---\n\n")
+  let body = join(text.content, "\n\n---\n\n")
 
   step saved {
     use filesystem.write

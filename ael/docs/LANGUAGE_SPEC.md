@@ -1,9 +1,9 @@
 # AEL language specification (draft)
 
-> The **syntax** in this document is implemented: `ael check` accepts it and
-> rejects everything else. The **meaning** of programs (types, name resolution,
-> evaluation order and permissions) is the design for PRs 2–5 and is not enforced
-> yet. Sections marked *(planned)* describe behaviour that does not exist yet.
+> Implemented and enforced by `ael check`: the syntax, name resolution, types,
+> capability contracts and static permission checks. Not implemented yet: running
+> programs. Sections marked *(planned)* describe run-time behaviour (evaluation
+> order, retries, verification at run time) that arrives with the runtime (PR 4+).
 
 ## Lexical structure
 
@@ -28,9 +28,37 @@ schema Invoice { vendor: String  total: Float  currency: String = "USD" }
 
 ## Types
 
-`String Int Float Bool Path Duration Any Null`, plus `List<T>`, `Map<K, V>`, schema
-names and `T?` (optional). Capability signatures use the same syntax.
-*(planned: checking, PR 2.)*
+`String Int Float Bool Path Duration Any Null Schema`, plus `List<T>`, `Map<K, V>`,
+record types (schemas, and the types manifests declare, such as `File`), and `T?`
+(optional). Capability signatures use the same syntax.
+
+Assignability rules:
+
+- `Int` can be used where `Float` is expected.
+- `String` and `Path` can be used for each other.
+- `Null` can be used for any `T?`.
+- `T` can be used for `T?`, but `T?` **cannot** be used for `T` (E0214, with the hint "use default(x, fallback)").
+- `List` is covariant.
+- Records are **structural**: a record fits where another is expected if it has every non-optional field of the target, with assignable types.
+- `Any` turns checking off.
+- A map literal `{ a: 1 }` is an anonymous record.
+
+Field access on a list of records **projects**: if `docs` is `List<Document>`, then
+`docs.content` is `List<String>`. Field access on `T?` gives an optional result.
+
+## Names and scopes
+
+- `input` is a record of the workflow's inputs, and `config` is a record of its config values.
+- A step binds its name to its result. A `let` binds a value. `verify name { }` binds a `Bool`.
+- Names are bound **top to bottom**. Using a name before its definition is E0205, and the hint gives the line where it is defined.
+- Names are unique in a workflow, including across `if` / `else` branches (E0204). `input`, `config` and `result` are reserved (E0220).
+- Outside the region that defines it:
+  - a step inside `if` or `else` has type `T?`;
+  - a step inside `for each` has type `List<T>`;
+  - a step with `on_failure: continue` has type `T?` everywhere.
+- Statements in the same `parallel` block cannot refer to each other (E0206).
+- A step cannot use its own result in its arguments (E0229). Inside its own `verify` block, its name is its (successful) result.
+- Workflows cannot call themselves, directly or through other workflows or agents (E0211).
 
 ## Workflow
 
@@ -72,8 +100,21 @@ argument name when a `:` follows it (`schema: Invoice`).
 
 ### let
 
-`let name[: Type] = expr` binds a pure value. Builtins are pure functions.
-*(planned: builtin set, PR 2.)*
+`let name[: Type] = expr` binds a pure value.
+
+### Builtins
+
+Builtins are pure functions, with no I/O, no clock and no randomness. `ael builtins` lists them:
+
+- **Lists and maps:** `len`, `join`, `sort`, `unique`, `flatten`, `first`, `last`, `min`, `max`, `sum`, `keys`, `values`, `range`.
+- **Text:** `split`, `lower`, `upper`, `trim`, `replace`, `starts_with`, `ends_with`.
+- **Conversion and numbers:** `str`, `int`, `float`, `round`, `abs`.
+- **Optional values:** `default`, `present`.
+- **Paths:** `basename`, `dirname`, `extension`, `join_path`.
+
+`failed(step)` and `error(step)` are special forms. They work only on a step
+declared with `on_failure: continue` (E0210) and return `Bool` and `Error?`.
+`Error` is `{type, message, step, attempt}`.
 
 ### if / else
 
@@ -81,7 +122,7 @@ argument name when a `:` follows it (`schema: Invoice`).
 if data.total > input.threshold { ... } else if ... { ... } else { ... }
 ```
 
-*(planned)* A step defined inside a branch has type `T?` outside it.
+The condition must be `Bool` (E0237). A step defined inside a branch has type `T?` outside it.
 
 ### for each
 
@@ -89,9 +130,9 @@ if data.total > input.threshold { ... } else if ... { ... } else { ... }
 for each file in files limit 100 parallel 4 { step text { use document.extract_text path: file.path } }
 ```
 
-`limit N` caps the iterations. `parallel` with no number defaults to 4.
-*(planned)* A step inside the loop is a `List<T>` outside it. There is no `while` and
-no recursion.
+`limit N` caps the iterations. `parallel` with no number defaults to 4. The
+iterable must be a `List` (E0219). A step inside the loop is a `List<T>` outside it.
+There is no `while` and no recursion.
 
 ### parallel
 
@@ -99,8 +140,8 @@ no recursion.
 parallel { step a { ... } step b { ... } }
 ```
 
-*(planned)* Effectful steps inside a `parallel` block may run concurrently.
-Elsewhere they keep source order.
+Statements in the block cannot refer to each other. *(planned)* Effectful steps
+inside a `parallel` block may run concurrently. Elsewhere they keep source order.
 
 ### verify
 
@@ -108,7 +149,9 @@ Elsewhere they keep source order.
 verify consistent { expect len(digests) == 2 }
 ```
 
-A standalone verification node. *(planned)* If it fails, the workflow fails.
+A standalone verification node. Each `expect` must be `Bool`. A `check` must use a
+read-only capability (E0217), and inside its `expect`, `result` is that capability's
+output. *(planned)* If verification fails, the workflow fails.
 
 ## Agents
 
@@ -131,8 +174,29 @@ agent reviewer {
 }
 ```
 
-*(planned: PR 9)* An agent is invoked with `use agent.reviewer`, and a sub-workflow
-with `use workflow.name`.
+An agent is invoked with `use agent.reviewer`, and a sub-workflow with
+`use workflow.name`. The arguments are checked against their `input` blocks.
+
+- **The result type** is the agent's `output` (default `String`), or the workflow's outputs as a record.
+- **Effects and scopes:** an agent needs the scopes of its tools, plus those of the workflow it delegates to. A sub-workflow needs the scopes of its own steps. The caller's permissions must grant all of them (E0304, E0306).
+- **Agent checks:**
+  - it needs an `objective` or a `workflow` (E0231), and an objective needs a `model` (E0239);
+  - `max_iterations` must be between 1 and 50 (E0232);
+  - the budget keys are `tokens`, `tool_calls` and `model_calls` (E0233);
+  - an agent's own permissions must cover its tools.
+- *(planned: PR 9)* Running agents.
+
+## Permissions (static checks)
+
+`permissions { scope: [resources...] }` grants scopes. A step needs every scope its
+capability declares (see CAPABILITIES.md).
+
+- A missing scope is E0304. A workflow with no permissions block that uses a scoped capability is E0305.
+- `permissions: read_only` allows only `read` effects, and `permissions: none` allows no scoped capability (E0306).
+- Unknown scopes are E0302, and entries must be lists of strings or paths (E0308).
+
+*(planned: PR 5)* Checking the actual resource values against the granted lists,
+and narrowing everything to the trusted runtime policy.
 
 ## Expressions
 
@@ -182,3 +246,58 @@ Precedence, from loosest to tightest:
 | E0125 | junk after an expression inside `${}` |
 | E0126 | junk after a type |
 | E0127 | statement keyword inside a step |
+
+## Error codes (checker)
+
+| Code | Meaning |
+|---|---|
+| E0201 | unknown type, or wrong number of type arguments |
+| E0202 | type or schema defined twice |
+| E0203 | workflow or agent defined twice |
+| E0204 | name defined twice, or a loop variable that hides a name |
+| E0205 | unknown name, or a name used before its definition |
+| E0206 | reference between statements of one `parallel` block |
+| E0207 | no such field |
+| E0209 | a value that may be null used where it cannot be |
+| E0210 | misuse of `failed()` / `error()` |
+| E0211 | recursion between workflows |
+| E0212 | unknown argument, or a non-step in `after:` |
+| E0213 | missing required argument |
+| E0214 | type mismatch |
+| E0215 | bad retry count or timeout |
+| E0217 | `check` with a capability that is not read-only |
+| E0218 | a `Schema` argument that is not a schema |
+| E0219 | `for each` over a non-list |
+| E0220 | reserved name |
+| E0222 | an operator applied to the wrong types |
+| E0223 | indexing a value that cannot be indexed |
+| E0224 | unknown function |
+| E0225 | wrong number of arguments |
+| E0226 | builtin argument types |
+| E0227 | `not` or unary `-` on the wrong type |
+| E0228 | duplicate key in a map literal |
+| E0229 | a step that uses its own result |
+| E0230 | agent delegates to an unknown workflow |
+| E0231 | agent has neither objective nor workflow |
+| E0232 | bad `max_iterations` |
+| E0233 | unknown budget key |
+| E0234 | output type mismatch |
+| E0235 | output declared twice |
+| E0236 | input, field or config key declared twice |
+| E0237 | condition is not `Bool` |
+| E0238 | bad loop limit or parallelism |
+| E0239 | agent has an objective but no model |
+| E0240 | capability reference used as a value |
+| E0301 | unknown capability, workflow or agent |
+| E0302 | unknown permission scope |
+| E0303 | unknown permission preset |
+| E0304 | scope not granted |
+| E0305 | no permissions block, but a scope is needed |
+| E0306 | forbidden by `read_only` / `none` |
+| E0308 | a malformed permission entry |
+| E0309 | no version matches the pin |
+| E0310 | permission scope given twice |
+| E0311 | version pin on a workflow or agent |
+| W0201 | retrying a non-idempotent effect |
+| W0202 | unused result of a read-only step |
+| W0203 | comparison that is always false or always true |

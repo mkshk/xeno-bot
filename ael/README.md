@@ -7,14 +7,18 @@ and verified, and nothing runs that did not pass validation.
 
 ## Status
 
-This is an early release. **Only the front end exists:**
+This is an early release. **Nothing executes yet.** What exists:
 
 - the lexer, parser, typed AST and diagnostics;
-- `ael check`, which checks syntax only;
-- `ael ast`.
+- the type system;
+- capability contracts in JSON manifests, and the registry that loads them;
+- a semantic checker covering names, types, arguments and static permissions.
 
-Type checking, capabilities, the IR, the runtime, persistence, the planner and
-agents are designed but **not implemented**. See [docs/ROADMAP.md](docs/ROADMAP.md)
+The commands are `ael check`, `ael ast`, `ael capabilities list|describe` and
+`ael builtins`.
+
+The IR, the runtime, real capability implementations, persistence, the planner
+and running agents are designed but **not implemented**. See [docs/ROADMAP.md](docs/ROADMAP.md)
 for the PR-by-PR plan and the research behind it.
 
 ## Try it
@@ -25,6 +29,7 @@ python -m venv .venv && . .venv/bin/activate
 pip install -e '.[test]'
 ael check examples/summarize_documents.ael
 ael check examples/triage_invoices.ael --json
+ael capabilities describe filesystem.scan
 ael ast examples/compare_sources.ael | head
 pytest
 ```
@@ -46,7 +51,7 @@ workflow summarize_documents {
   for each file in files limit 100 {
     step text { use document.extract_text  path: file.path  retry: 3  timeout: 30s }
   }
-  step saved { use filesystem.write  path: input.report  content: join(text, "\n\n") }
+  step saved { use filesystem.write  path: input.report  content: join(text.content, "\n\n") }
 
   output { report = saved.path }
 }
@@ -56,4 +61,5 @@ workflow summarize_documents {
 
 - [ROADMAP.md](docs/ROADMAP.md): the plan, the research and what is done.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md): stages, diagnostics, and the planned IR, runtime and security model.
-- [LANGUAGE_SPEC.md](docs/LANGUAGE_SPEC.md): syntax (implemented) and semantics (planned).
+- [LANGUAGE_SPEC.md](docs/LANGUAGE_SPEC.md): syntax, types, scoping and error codes.
+- [CAPABILITIES.md](docs/CAPABILITIES.md): the manifest format and the checks made with it.

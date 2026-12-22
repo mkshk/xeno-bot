@@ -1,9 +1,11 @@
 """Command-line interface.
 
-Implemented now:  ael check FILE     (syntax only)
-                  ael ast FILE       (dump the parsed AST as JSON)
-Later commands (compile, ir, plan, run, capabilities, ...) arrive with the
-stages that implement them; see docs/ROADMAP.md.
+Implemented now:  ael check FILE                 names, types, capabilities, permissions
+                  ael ast FILE                   the parsed AST as JSON
+                  ael capabilities list|describe the capability contracts
+                  ael builtins                   the pure expression functions
+Later commands (compile, ir, plan, run, ...) arrive with the stages that
+implement them; see docs/ROADMAP.md.
 """
 from __future__ import annotations
 
@@ -14,6 +16,9 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .builtins import BUILTINS, SPECIAL_FORMS
+from .capabilities import ManifestError, Registry
+from .checker import Checker
 from .diagnostics import Diagnostics, render
 from .parser import parse
 
@@ -53,16 +58,88 @@ def _to_jsonable(node: object) -> object:
     return node
 
 
+def _registry(args: argparse.Namespace) -> Registry | None:
+    try:
+        return Registry.default(getattr(args, "manifest", None) or [])
+    except ManifestError as exc:
+        print(f"ael: bad capability manifest: {exc}", file=sys.stderr)
+        return None
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     source = _read(args.file)
     if source is None:
         return EXIT_USAGE
     module, diags = parse(source)
+    what = "syntax OK"
+    if diags.ok and not args.syntax_only:
+        registry = _registry(args)
+        if registry is None:
+            return EXIT_USAGE
+        Checker(module, registry, diags).check()
+        what = "OK"
     _report(diags, source, args.file, args.json)
     if diags.ok and not args.json:
         names = ", ".join(w.name for w in module.workflows) or "no workflows"
-        print(f"{args.file}: syntax OK ({names})")
+        warn = f", {len(diags.warnings)} warning(s)" if diags.warnings else ""
+        print(f"{args.file}: {what} ({names}){warn}")
     return EXIT_OK if diags.ok else EXIT_INVALID
+
+
+def cmd_capabilities(args: argparse.Namespace) -> int:
+    registry = _registry(args)
+    if registry is None:
+        return EXIT_USAGE
+    if args.action == "list":
+        specs = registry.all()
+        if args.json:
+            print(json.dumps([s.to_dict() for s in specs], indent=2))
+            return EXIT_OK
+        width = max((len(s.ref) for s in specs), default=10)
+        for s in specs:
+            scopes = ",".join(sorted({p.scope for p in s.permissions})) or "-"
+            print(f"{s.ref:<{width}}  {s.effect:<12} {scopes:<34} {s.description}")
+        print(f"\n{len(specs)} capabilities. Contracts only: implementations arrive with the runtime (see docs/ROADMAP.md).")
+        return EXIT_OK
+    if not args.name:
+        print("ael: capabilities describe needs a NAME, e.g. filesystem.scan or filesystem.scan@1", file=sys.stderr)
+        return EXIT_USAGE
+    name, _, pin = args.name.partition("@")
+    spec = registry.resolve(name, pin or None)
+    if spec is None:
+        import difflib
+
+        close = difflib.get_close_matches(name, registry.names(), n=1)
+        print(f"ael: unknown capability {args.name}" + (f" (did you mean {close[0]}?)" if close else ""), file=sys.stderr)
+        return EXIT_INVALID
+    d = spec.to_dict()
+    if args.json:
+        print(json.dumps(d, indent=2))
+        return EXIT_OK
+    print(f"{spec.ref}  ({spec.effect}{', idempotent' if spec.idempotent else ''})")
+    if spec.description:
+        print(f"  {spec.description}")
+    print("  input:")
+    for p in spec.inputs.values():
+        default = "" if p.required else f" = {json.dumps(p.default)}" if p.default is not None else " (optional)"
+        desc = f"    # {p.description}" if p.description else ""
+        print(f"    {p.name}: {p.type_text}{default}{desc}")
+    print(f"  output: {spec.output_text}")
+    if spec.permissions:
+        print("  permissions: " + ", ".join(p.scope + (f" (on {p.target})" if p.target else "") for p in spec.permissions))
+    if spec.timeout_ms is not None:
+        print(f"  timeout: {spec.timeout_ms} ms")
+    if spec.resources:
+        print(f"  resources: {', '.join(spec.resources)}")
+    return EXIT_OK
+
+
+def cmd_builtins(args: argparse.Namespace) -> int:
+    for b in BUILTINS.values():
+        print(f"{b.signature:<52} {b.doc}")
+    for sig in SPECIAL_FORMS.values():
+        print(sig)
+    return EXIT_OK
 
 
 def cmd_ast(args: argparse.Namespace) -> int:
@@ -82,10 +159,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"ael {__version__}")
     sub = p.add_subparsers(dest="command", required=True)
 
-    check = sub.add_parser("check", help="check a .ael file for syntax errors")
-    check.add_argument("file", help="path to a .ael file, or - for stdin")
-    check.add_argument("--json", action="store_true", help="print diagnostics as JSON")
-    check.set_defaults(func=cmd_check)
+    check_p = sub.add_parser("check", help="check a .ael file: syntax, names, types, capabilities, permissions")
+    check_p.add_argument("file", help="path to a .ael file, or - for stdin")
+    check_p.add_argument("--json", action="store_true", help="print diagnostics as JSON")
+    check_p.add_argument("--syntax-only", action="store_true", help="stop after parsing")
+    check_p.add_argument("--manifest", action="append", metavar="PATH",
+                         help="extra capability manifest file or directory (repeatable)")
+    check_p.set_defaults(func=cmd_check)
+
+    caps = sub.add_parser("capabilities", help="list or describe capability contracts")
+    caps.add_argument("action", choices=["list", "describe"])
+    caps.add_argument("name", nargs="?", help="capability for describe, e.g. filesystem.scan@1")
+    caps.add_argument("--json", action="store_true")
+    caps.add_argument("--manifest", action="append", metavar="PATH")
+    caps.set_defaults(func=cmd_capabilities)
+
+    builtins_p = sub.add_parser("builtins", help="list the functions usable in expressions")
+    builtins_p.set_defaults(func=cmd_builtins)
 
     ast = sub.add_parser("ast", help="print the parsed AST as JSON")
     ast.add_argument("file", help="path to a .ael file, or - for stdin")

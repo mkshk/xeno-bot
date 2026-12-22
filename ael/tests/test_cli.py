@@ -8,7 +8,7 @@ EXAMPLE = str(Path(__file__).parent.parent / "examples" / "summarize_documents.a
 
 def test_check_ok(capsys):
     assert main(["check", EXAMPLE]) == 0
-    assert "syntax OK" in capsys.readouterr().out
+    assert ": OK (summarize_documents)" in capsys.readouterr().out
 
 
 def test_check_reports_errors(tmp_path, capsys):
@@ -35,3 +35,34 @@ def test_ast_dump(capsys):
     assert main(["ast", EXAMPLE]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["node"] == "Module" and data["workflows"][0]["name"] == "summarize_documents"
+
+
+def test_check_runs_semantic_analysis(tmp_path, capsys):
+    bad = tmp_path / "bad.ael"
+    bad.write_text("workflow w { permissions: read_only step s { use filesystem.scan path: input.nope } output { o = s } }")
+    assert main(["check", str(bad)]) == 1
+    assert "E0207" in capsys.readouterr().err
+    assert main(["check", str(bad), "--syntax-only"]) == 0
+
+
+def test_check_with_extra_manifest(tmp_path, capsys):
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps({"manifest_version": 1, "capabilities": [
+        {"name": "demo.echo", "version": "1.0.0", "input": {"text": "String"}, "output": "String"}]}))
+    src = tmp_path / "w.ael"
+    src.write_text('workflow w { step e { use demo.echo text: "hi" } output { o = e } }')
+    assert main(["check", str(src)]) == 1
+    assert main(["check", str(src), "--manifest", str(manifest)]) == 0
+    manifest.write_text("{")
+    assert main(["check", str(src), "--manifest", str(manifest)]) == 2
+
+
+def test_capabilities_commands(capsys):
+    assert main(["capabilities", "list"]) == 0
+    assert "filesystem.scan@1.0.0" in capsys.readouterr().out
+    assert main(["capabilities", "describe", "filesystem.scan@1", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["output"] == "List<File>"
+    assert main(["capabilities", "describe", "filesystem.raed"]) == 1
+    assert "did you mean filesystem.read" in capsys.readouterr().err
+    assert main(["builtins"]) == 0
+    assert "default(T?, T) -> T" in capsys.readouterr().out

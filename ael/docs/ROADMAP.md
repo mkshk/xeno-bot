@@ -6,8 +6,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 
 | PR | Scope | Status |
 |----|-------|--------|
-| 1 | Design docs, lexer, parser, typed AST, diagnostics, `ael check` (syntax only), `ael ast` | **this PR** |
-| 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | planned |
+| 1 | Design docs, lexer, parser, typed AST, diagnostics, `ael check` (syntax only), `ael ast` | done (#4) |
+| 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | **this PR** |
 | 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | planned |
 | 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | planned |
 | 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | planned. **v0.1 acceptance criteria met here** |
@@ -56,7 +56,23 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 1 scope (this PR)
+## PR 2 scope (this PR)
+
+- `src/ael/types.py`: types, structural assignability, optional values, unification.
+- `src/ael/capabilities/`: contracts, a validated JSON manifest format, a registry with version pins, and the built-in contracts for `filesystem.*`, `document.extract_text` and `data.*`. See CAPABILITIES.md.
+- `src/ael/builtins.py`: the pure expression functions, each with a type rule and an implementation.
+- `src/ael/checker.py`:
+  - name resolution, with top-to-bottom binding and region typing (`T?` / `List<T>`);
+  - argument and type checks against contracts;
+  - verify clauses;
+  - sub-workflow and agent calls, and recursion detection;
+  - static permission checks (scopes, presets, effects);
+  - warnings.
+- CLI: `ael check` now runs the full checker (`--syntax-only` keeps the PR 1 behaviour, `--manifest` adds manifests); `ael capabilities list|describe`; `ael builtins`.
+
+Out of scope for PR 2: the IR, executing anything, and checking resource values (paths) against grants. Those come in PRs 3–5.
+
+## PR 1 scope
 
 - `docs/`: this roadmap, `ARCHITECTURE.md` and `LANGUAGE_SPEC.md`. Planned parts are marked as planned.
 - `src/ael/diagnostics.py`: spans, error codes, hints, rustc-style rendering and JSON output.
@@ -67,4 +83,4 @@ These are fixed for v0.1. Changing one needs a note here.
 - `examples/`: sequential, conditional and parallel workflows. They are **syntax-checked only** until PR 4 adds the runtime.
 - `tests/`: lexer, parser (including the error codes), CLI.
 
-Out of scope for PR 1 are name resolution, type checking, capability lookup and anything that executes. `ael check` therefore reports syntax errors only. An unknown capability passes until PR 2.
+Out of scope for PR 1 were name resolution, type checking, capability lookup and anything that executes.

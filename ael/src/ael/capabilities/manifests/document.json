@@ -1,0 +1,22 @@
+{
+  "manifest_version": 1,
+  "description": "Document text extraction (plain text, Markdown, HTML; PDF when pypdf is installed).",
+  "types": {
+    "Document": {"path": "Path", "content": "String", "pages": "Int", "format": "String"}
+  },
+  "capabilities": [
+    {
+      "name": "document.extract_text",
+      "version": "1.0.0",
+      "description": "Extract the text of a document.",
+      "input": {
+        "path": "Path",
+        "max_pages": {"type": "Int", "default": 200}
+      },
+      "output": "Document",
+      "effect": "read",
+      "permissions": [{"scope": "filesystem.read", "target": "path"}],
+      "timeout": "60s"
+    }
+  ]
+}

@@ -1,8 +1,8 @@
 # AEL architecture
 
-> Status: the front end (lexer, parser, AST, diagnostics) is implemented. Every
-> other component below is the **design** for later PRs (see ROADMAP.md) and does
-> not exist yet.
+> Status: the front end, the type system, the capability registry and the checker
+> are implemented. Every other component below is the **design** for later PRs (see
+> ROADMAP.md) and does not exist yet.
 
 ```
  .ael source ──► lexer ──► parser ──► AST ──► checker ──► lowering ──► IR (JSON, versioned)
@@ -21,7 +21,7 @@
 |---|---|---|---|
 | Lexing | `ael.lexer` | text → tokens | implemented |
 | Parsing | `ael.parser` | tokens → `ael.ast.Module` + diagnostics | implemented |
-| Checking | `ael.checker` | AST + manifest → typed, resolved AST | PR 2 |
+| Checking | `ael.checker` | AST + registry → `CheckResult` (types, resolved contracts, regions) + diagnostics | implemented |
 | Lowering | `ael.ir` | checked AST → IR graph (`ael-ir/1` JSON) | PR 3 |
 | Running | `ael.runtime` | IR + inputs + policy → run record | PR 4 |
 | Persisting | `ael.store` | run events ↔ SQLite / Postgres | PR 6 |
@@ -40,8 +40,9 @@ stable and grouped by stage:
 |---|---|
 | E00xx | lexer |
 | E01xx | parser |
-| E02xx | names and types (PR 2) |
-| E03xx | capabilities and permissions (PR 2 / PR 5) |
+| E02xx | names and types |
+| E03xx | capabilities and permissions (static now; resource checks in PR 5) |
+| W02xx | checker warnings |
 | E04xx | IR / lowering (PR 3) |
 
 The parser recovers at statement boundaries, so one run lists several errors. This

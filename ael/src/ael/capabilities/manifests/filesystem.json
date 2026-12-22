@@ -1,0 +1,104 @@
+{
+  "manifest_version": 1,
+  "description": "Local filesystem access. Every path is checked against the granted permission scopes.",
+  "types": {
+    "File": {"path": "Path", "name": "String", "extension": "String", "size": "Int", "modified": "String"},
+    "FileContent": {"path": "Path", "content": "String", "size": "Int"},
+    "WriteResult": {"path": "Path", "bytes": "Int", "created": "Bool"}
+  },
+  "capabilities": [
+    {
+      "name": "filesystem.scan",
+      "version": "1.0.0",
+      "description": "List files under a directory that match a glob pattern.",
+      "input": {
+        "path": {"type": "Path", "description": "Directory to scan"},
+        "pattern": {"type": "String", "default": "*", "description": "Glob matched against file names"},
+        "recursive": {"type": "Bool", "default": false},
+        "limit": {"type": "Int", "default": 1000, "description": "Stop after this many files"}
+      },
+      "output": "List<File>",
+      "effect": "read",
+      "permissions": [{"scope": "filesystem.read", "target": "path"}],
+      "timeout": "30s"
+    },
+    {
+      "name": "filesystem.read",
+      "version": "1.0.0",
+      "description": "Read a text file.",
+      "input": {
+        "path": "Path",
+        "encoding": {"type": "String", "default": "utf-8"},
+        "max_bytes": {"type": "Int", "default": 10485760}
+      },
+      "output": "FileContent",
+      "effect": "read",
+      "permissions": [{"scope": "filesystem.read", "target": "path"}],
+      "timeout": "30s"
+    },
+    {
+      "name": "filesystem.exists",
+      "version": "1.0.0",
+      "description": "Whether a file or directory exists.",
+      "input": {"path": "Path"},
+      "output": "Bool",
+      "effect": "read",
+      "permissions": [{"scope": "filesystem.read", "target": "path"}],
+      "timeout": "5s"
+    },
+    {
+      "name": "filesystem.stat",
+      "version": "1.0.0",
+      "description": "Metadata of one file.",
+      "input": {"path": "Path"},
+      "output": "File",
+      "effect": "read",
+      "permissions": [{"scope": "filesystem.read", "target": "path"}],
+      "timeout": "5s"
+    },
+    {
+      "name": "filesystem.write",
+      "version": "1.0.0",
+      "description": "Write text to a file. Refuses to replace an existing file unless overwrite is true.",
+      "input": {
+        "path": "Path",
+        "content": "String",
+        "overwrite": {"type": "Bool", "default": false}
+      },
+      "output": "WriteResult",
+      "effect": "write",
+      "idempotent": true,
+      "permissions": [{"scope": "filesystem.write", "target": "path"}],
+      "timeout": "30s"
+    },
+    {
+      "name": "filesystem.copy",
+      "version": "1.0.0",
+      "description": "Copy a file. Refuses to replace an existing file unless overwrite is true.",
+      "input": {
+        "from": "Path",
+        "to": "Path",
+        "overwrite": {"type": "Bool", "default": false}
+      },
+      "output": "WriteResult",
+      "effect": "write",
+      "idempotent": true,
+      "permissions": [
+        {"scope": "filesystem.read", "target": "from"},
+        {"scope": "filesystem.write", "target": "to"}
+      ],
+      "timeout": "60s"
+    },
+    {
+      "name": "filesystem.delete",
+      "version": "1.0.0",
+      "description": "Delete a file. Cannot be undone.",
+      "input": {"path": "Path"},
+      "output": "Bool",
+      "effect": "irreversible",
+      "idempotent": true,
+      "permissions": [{"scope": "filesystem.delete", "target": "path"}],
+      "timeout": "10s"
+    }
+  ]
+}
