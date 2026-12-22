@@ -73,6 +73,9 @@ class RunOptions:
     mode: str = "run"  # run | resume | replay
     checkpoints: dict[str, dict] = field(default_factory=dict)  # node path -> stored node (resume, replay)
     original_status: str | None = None  # replay: how the reproduced run ended
+    # dry run: every implementation must be synthesized (ael.planner.synth); argument values are not checked
+    # against grants, because they are samples. A real implementation is refused.
+    dry_run: bool = False
 
 
 @dataclass
@@ -781,6 +784,11 @@ class _Run:
         fn = self.rt.bindings.lookup(call["name"], call["version"])
         if fn is None:
             raise ImplementationMissing(f"no implementation bound for {call['ref']}")
+        if self.opts.dry_run:
+            if self.rt.bindings.source_of(call["name"], call["version"]) != "synthesized":
+                raise AELRuntimeError(f"a dry run may only call synthesized implementations, not {call['ref']}",
+                                      type="InternalError")
+            requirements = []  # sample values say nothing about real resources
         for req in requirements:
             targets = args.get(req["target"]) if req.get("target") else None
             for target in (targets if isinstance(targets, list) else [targets]):

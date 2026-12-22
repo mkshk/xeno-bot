@@ -4,7 +4,7 @@ The runtime executes an `ael-ir/1` document (see IR.md). It never sees source
 code. It does exactly what the compiled graph says, and every failure ends up as
 a typed error record.
 
-> **Implemented (PR 4 to PR 7):**
+> **Implemented (PR 4 to PR 8):**
 > - scheduling, node states, retries with backoff, timeouts and verification;
 > - `if`, bounded `for each` and `parallel`, with fail-fast cancellation;
 > - result types checked against capability contracts;
@@ -14,7 +14,8 @@ a typed error record.
 > - real `filesystem.*` and `document.extract_text` capabilities;
 > - persistence: a run store (SQLite, or Postgres with `ael[postgres]`), per-node checkpoints, approvals
 >   that wait in the store, `ael runs / inspect / approve / resume / replay`;
-> - local model capabilities (`llm.*`, `data.extract`, `vector.rank`), with roles from the policy (see MODELS.md).
+> - local model capabilities (`llm.*`, `data.extract`, `vector.rank`), with roles from the policy (see MODELS.md);
+> - dry runs (`ael run --dry-run`), on synthesized results.
 >
 > **Not yet:**
 > - model-backed agents (PR 9).
@@ -154,6 +155,21 @@ There are three ways to bind an implementation:
 **Node paths.** Loop iterations are written `for#1[2]/text`, and nodes inside a
 sub-workflow call `call/inner_step`. Paths are deterministic, which is what
 lets a resumed run find its checkpoints.
+
+## Dry runs
+
+`ael run --dry-run` binds every capability to an implementation that returns
+a sample of its declared output type. Samples are:
+
+- `"sample"` for text, `"sample.txt"` for paths, `0` for whole numbers, `1.0` for floats and `true` for booleans;
+- one item per list, or as many items as a list argument has;
+- every field of a record.
+
+Missing required inputs are sampled too. Arguments are not checked against
+grants, because the values are samples. In exchange, any implementation that is
+not synthesized is refused, so a dry run touches nothing and calls no model. It
+shows that data flows end to end through steps, loops, branches and
+verifications. The eval set uses it to check drafted workflows.
 
 ## Persistence
 

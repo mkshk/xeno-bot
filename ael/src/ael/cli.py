@@ -11,6 +11,8 @@ Implemented now:  ael check FILE                 names, types, capabilities, per
                   ael run FILE|IR.json           execute a workflow under the policy (ael.toml / --policy)
                   ael policy                     show the policy that `ael run` would use
                   ael models [--check]           the model roles in the policy (and whether servers have them)
+                  ael draft "TASK" [-o FILE]     a local model writes the workflow; checked and repaired
+                  ael eval                       the planner eval set: how often drafts compile, fit and run
                   ael runs                       stored runs, newest first
                   ael inspect RUN                one stored run: nodes, approvals, events
                   ael approve RUN [NODE]         approve (or --deny) a pending approval
@@ -386,6 +388,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     inputs = _gather_inputs(args, doc["workflows"][name])
     if inputs is None:
         return EXIT_USAGE
+    if args.dry_run:
+        return _dry_run(doc, name, inputs, args)
     bindings = _bindings(doc, args.mock)
     if bindings is None:
         return EXIT_USAGE
@@ -408,6 +412,143 @@ def cmd_run(args: argparse.Namespace) -> int:
         if store is not None:
             store.close()
     return _report_result(result, policy, args.json, store is not None)
+
+
+def _dry_run(doc: dict, name: str, inputs: dict, args: argparse.Namespace) -> int:
+    """Run on synthesized results: nothing is read, written or called. Shows that data flows end to end."""
+    import asyncio
+
+    from .planner.synth import sample_inputs, synth_bindings
+    from .policy import Policy
+    from .runtime import RunOptions, Runtime
+
+    wf = doc["workflows"][name]
+    filled = {**sample_inputs(wf, doc.get("types", {})), **inputs}
+    scopes = {p["scope"] for c in doc["capabilities"].values() for p in c.get("permissions", [])}
+    options = RunOptions(policy=Policy.permissive(scopes), dry_run=True, workdir="/nonexistent",
+                         on_event=None if args.quiet or args.json else _progress)
+    result = asyncio.run(Runtime(doc, synth_bindings(doc), options).run(name, filled))
+    if not args.json:
+        print("dry run: every capability returned a synthesized sample; nothing was touched", file=sys.stderr)
+    return _report_result(result, Policy.permissive(scopes), args.json, False)
+
+
+def _draft_role(policy, wanted: str | None) -> str | None:
+    if policy.models is None:
+        print(f"ael: drafting needs a model: {policy.source or 'no policy file'} has no [models] section "
+              "(see docs/MODELS.md)", file=sys.stderr)
+        return None
+    role = wanted or ("planner" if "planner" in policy.models.roles else "default")
+    if role not in policy.models.roles:
+        print(f"ael: no model role {role!r}; configured: {', '.join(policy.models.roles)}", file=sys.stderr)
+        return None
+    return role
+
+
+def cmd_draft(args: argparse.Namespace) -> int:
+    from .planner import draft
+    from .runtime.errors import CapabilityError
+
+    task = sys.stdin.read() if args.task == "-" else args.task
+    if not task.strip():
+        print("ael: the task is empty", file=sys.stderr)
+        return EXIT_USAGE
+    registry, policy = _registry(args), _policy(args)
+    if registry is None or policy is None:
+        return EXIT_USAGE
+    role = _draft_role(policy, args.role)
+    if role is None:
+        return EXIT_USAGE
+    hint = None
+    if args.policy_hint and policy.permissions.to_dict():
+        hint = "; ".join(f"{k}: {', '.join(v)}" for k, v in policy.permissions.to_dict().items())
+
+    def progress(a) -> None:
+        if args.json:
+            return
+        what = "compiles" if not a.errors else f"{len(a.errors)} error{'s' if len(a.errors) != 1 else ''} (" + \
+            ", ".join(sorted({e['code'] for e in a.errors})) + ")"
+        label = "draft" if a.round == 0 else f"repair {a.round}"
+        print(f"  {a.mode:<7} {label:<9} {what}  {a.seconds}s{'  ' + a.note if a.note else ''}", file=sys.stderr)
+
+    if not args.json:
+        print(f"drafting with {policy.models.roles[role].model} (role {role})", file=sys.stderr)
+    try:
+        result = draft(task, registry, policy.models, role=role, max_repairs=args.repairs,
+                       use_fallback=not args.no_fallback, policy_hint=hint, think=True if args.think else None,
+                       on_attempt=progress)
+    except CapabilityError as exc:
+        print(f"ael: {exc.type}: {exc.message}", file=sys.stderr)
+        return EXIT_INVALID
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2, ensure_ascii=False))
+        return EXIT_OK if result.ok else EXIT_INVALID
+    if not result.ok:
+        from .checker import check_source
+
+        print("ael: no draft compiled; the last attempt:", file=sys.stderr)
+        diags = check_source(result.source or "", registry).diagnostics
+        print(render(diags.errors, result.source, "draft.ael"), file=sys.stderr)
+        return EXIT_INVALID
+    for w in result.attempts[-1].warnings:
+        print(f"  warning {w['code']} line {w['line']}: {w['message']}", file=sys.stderr)
+    if args.output:
+        Path(args.output).write_text(result.source, encoding="utf-8")
+        print(f"wrote {args.output} (workflow {', '.join(result.workflows)}); review it, then: "
+              f"ael plan {args.output} / ael run {args.output} --dry-run / ael run {args.output}", file=sys.stderr)
+    else:
+        sys.stdout.write(result.source)
+    return EXIT_OK
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    from .planner.evals import load_tasks, run_eval
+
+    registry, policy = _registry(args), _policy(args)
+    if registry is None or policy is None:
+        return EXIT_USAGE
+    role = _draft_role(policy, args.role)
+    if role is None:
+        return EXIT_USAGE
+    try:
+        tasks = load_tasks(args.tasks)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"ael: cannot load the eval tasks: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if args.only:
+        wanted = set(args.only.split(","))
+        tasks = [t for t in tasks if t["id"] in wanted]
+        if not tasks:
+            print(f"ael: no eval task with id {args.only}", file=sys.stderr)
+            return EXIT_USAGE
+
+    def show(r) -> None:
+        if args.json:
+            return
+        mark = "PASS" if r.passed else "FAIL"
+        why = r.error or ("" if r.passed else "does not compile" if not r.compiled else
+                          f"missing {', '.join(r.missing)}" if r.missing else
+                          f"uses {', '.join(r.forbidden)}" if r.forbidden else f"dry run: {r.dry_run_error}")
+        print(f"{mark}  {r.id:<20} attempts {r.attempts}{' (outline)' if r.used_fallback else '':<10} "
+              f"{r.seconds:>6}s  {why}", file=sys.stderr)
+
+    if not args.json:
+        print(f"planner eval: {len(tasks)} tasks, model {policy.models.roles[role].model} (role {role}), "
+              f"up to {args.repairs} repairs{'' if not args.no_fallback else ', no outline fallback'}",
+              file=sys.stderr)
+    report = run_eval(tasks, registry, policy.models, role=role, max_repairs=args.repairs,
+                      use_fallback=not args.no_fallback, on_result=show)
+    if args.output:
+        Path(args.output).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        n = report["tasks"]
+        print(f"\npassed {report['passed']}/{n}  compiled {report['compiled']}/{n} "
+              f"(first try {report['first_try']}, outline {report['used_fallback']})  "
+              f"right capabilities {report['uses_ok']}/{n}  dry run {report['dry_run_ok']}/{n}  "
+              f"mean attempts {report['mean_attempts']}  {report['seconds']}s")
+    return EXIT_OK
 
 
 def cmd_runs(args: argparse.Namespace) -> int:
@@ -743,6 +884,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--store", metavar="URL", help=f"run store (default: $AEL_STORE or {DEFAULT_STORE})")
     run_p.add_argument("--no-store", action="store_true",
                        help="keep nothing: no resume, and approvals nobody answers are denied")
+    run_p.add_argument("--dry-run", action="store_true",
+                       help="synthesized results for every capability: touches nothing, calls no model")
     run_p.set_defaults(func=cmd_run)
 
     store_help = f"run store (default: $AEL_STORE or {DEFAULT_STORE})"
@@ -784,6 +927,32 @@ def build_parser() -> argparse.ArgumentParser:
     replay_p.add_argument("--quiet", "-q", action="store_true")
     replay_p.add_argument("--store", metavar="URL", help=store_help)
     replay_p.set_defaults(func=cmd_replay)
+
+    draft_p = sub.add_parser("draft", help="a local model writes a workflow for a task; checked and repaired")
+    draft_p.add_argument("task", help="what the workflow should do, or - to read it from stdin")
+    draft_p.add_argument("-o", "--output", metavar="FILE", help="write the source here (default: stdout)")
+    draft_p.add_argument("--role", help="model role (default: planner if configured, else default)")
+    draft_p.add_argument("--repairs", type=int, default=2, help="repair rounds per mode (default 2)")
+    draft_p.add_argument("--no-fallback", action="store_true", help="no JSON-outline fallback")
+    draft_p.add_argument("--think", action="store_true", help="let a reasoning model think first (slower)")
+    draft_p.add_argument("--policy-hint", action="store_true",
+                         help="tell the model what the policy grants (it sees the granted paths)")
+    draft_p.add_argument("--policy", metavar="FILE")
+    draft_p.add_argument("--manifest", action="append", metavar="PATH")
+    draft_p.add_argument("--json", action="store_true", help="every attempt, with sources and errors")
+    draft_p.set_defaults(func=cmd_draft)
+
+    eval_p = sub.add_parser("eval", help="run the planner eval set against the configured model")
+    eval_p.add_argument("--tasks", metavar="FILE", help="an eval set (default: the built-in one)")
+    eval_p.add_argument("--only", metavar="IDS", help="comma-separated task ids")
+    eval_p.add_argument("--role")
+    eval_p.add_argument("--repairs", type=int, default=2)
+    eval_p.add_argument("--no-fallback", action="store_true")
+    eval_p.add_argument("--policy", metavar="FILE")
+    eval_p.add_argument("--manifest", action="append", metavar="PATH")
+    eval_p.add_argument("-o", "--output", metavar="FILE", help="write the full report as JSON")
+    eval_p.add_argument("--json", action="store_true")
+    eval_p.set_defaults(func=cmd_eval)
 
     models_p = sub.add_parser("models", help="show the model roles in the policy")
     models_p.add_argument("--policy", metavar="FILE")

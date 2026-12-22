@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ael"
-version = "0.3.0"
+version = "0.4.0"
 description = "AEL: a local-first language and runtime for agent workflows"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -24,6 +24,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "ael.capabilities" = ["manifests/*.json"]
+"ael.planner" = ["eval_tasks.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

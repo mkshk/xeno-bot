@@ -1,0 +1,29 @@
+{
+  "description": "Planner eval set. A task passes when the draft compiles, uses the listed capabilities (a|b means either), uses none of the forbidden ones, and runs end to end on synthesized results (a dry run).",
+  "tasks": [
+    {"id": "count_files", "task": "List the files in a directory and output how many there are.",
+     "uses": ["filesystem.scan"]},
+    {"id": "summarize_folder", "task": "Summarize every text document in a folder with the local model and write all the summaries into one markdown report file.",
+     "uses": ["filesystem.scan", "document.extract_text|filesystem.read", "llm.generate", "filesystem.write"]},
+    {"id": "invoice_triage", "task": "Extract the vendor and the total from an invoice document. If the total is above a threshold given as input, copy the invoice into out/review, otherwise into out/ok.",
+     "uses": ["document.extract_text|filesystem.read", "data.extract", "filesystem.copy"]},
+    {"id": "same_content", "task": "Check whether two text files have the same content by hashing both, and output true or false.",
+     "uses": ["filesystem.read|document.extract_text", "data.hash"]},
+    {"id": "classify_tickets", "task": "For each text file in a folder, classify it as bug, feature or question with the local model, and output the list of labels.",
+     "uses": ["filesystem.scan", "llm.classify"]},
+    {"id": "answer_question", "task": "Answer a question using the most relevant document in a folder: embed the documents and the question, pick the closest document, and answer from it with the local model.",
+     "uses": ["llm.embed", "vector.rank", "llm.generate"]},
+    {"id": "config_name", "task": "Read a JSON config file and output the value of its name field.",
+     "uses": ["filesystem.read|document.extract_text", "data.parse_json"]},
+    {"id": "backup_file", "task": "Copy a file into a backup directory without overwriting an existing backup, and verify afterwards that the copy exists.",
+     "uses": ["filesystem.copy"], "forbid": ["filesystem.delete"]},
+    {"id": "size_report", "task": "Write a report file listing the name and size of every file in a directory.",
+     "uses": ["filesystem.scan", "filesystem.write"], "forbid": ["llm.generate"]},
+    {"id": "tolerant_extract", "task": "Extract the text of every PDF file in a folder. If a document fails, skip it instead of stopping the workflow, and output how many documents succeeded.",
+     "uses": ["filesystem.scan", "document.extract_text"]},
+    {"id": "translate_file", "task": "Translate a text file into French with the local model and save the translation as a new file whose path is given as an input.",
+     "uses": ["filesystem.read|document.extract_text", "llm.generate", "filesystem.write"]},
+    {"id": "title_markdown", "task": "Generate a short title for each markdown file in a folder with the local model and output the list of titles.",
+     "uses": ["filesystem.scan", "llm.generate"]}
+  ]
+}

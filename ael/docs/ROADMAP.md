@@ -12,8 +12,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | done (#8) |
 | 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | done (#9): v0.1 |
 | 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | done (#10): v0.2 |
-| 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector ranking | **this PR: v0.3** |
-| 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-AST fallback and an eval set | planned |
+| 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector ranking | done (#11): v0.3 |
+| 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-outline fallback and an eval set | **this PR: v0.4** |
 | 9 | Agents: deterministic and model-backed, sub-workflows, budgets, permission intersection | planned |
 | 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | planned |
 | 11 | Optional Playwright browser, directory watch and ingestion, MCP capability bridge | planned |
@@ -56,7 +56,21 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 7 scope (this PR): v0.3
+## PR 8 scope (this PR): v0.4
+
+- `src/ael/planner/`:
+  - the prompt (language reference, scopes, a catalog generated from the registry, builtins);
+  - the draft loop: source, then check, then repair; then a JSON outline under a JSON Schema, rendered to source;
+  - synthesized implementations for dry runs;
+  - the eval set and its scorer.
+- Checker: hints for the mistakes the eval found (comprehensions, capabilities used as scopes, bare input names, fields on primitives, quoted schema names, a file's content). Parser: `parses_as_expression`.
+- Runtime: `RunOptions.dry_run`, which refuses real implementations and skips value checks on sample arguments.
+- CLI: `ael draft`, `ael eval`, `ael run --dry-run`.
+- Docs: PLANNER.md, with eval results measured on the local model.
+
+Out of scope: drafting agents (PR 9), and running a draft automatically.
+
+## PR 7 scope: v0.3
 
 - `src/ael/models/`:
   - model roles from the policy's `[models]` section;

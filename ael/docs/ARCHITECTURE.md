@@ -26,7 +26,7 @@
 | Views | `ael.plan` | IR → execution plan text, Mermaid flowchart | implemented |
 | Running | `ael.runtime` | IR + inputs + bindings + policy → run record | implemented |
 | Persisting | `ael.store` | runs, checkpoints, events, approvals ↔ SQLite / Postgres | implemented |
-| Planning | `ael.planner` | natural language → source (repaired until it checks) | PR 8 |
+| Planning | `ael.planner` | natural language → source (repaired until it checks) | implemented |
 
 Each stage only consumes the output of the stage before it. The runtime never sees
 source, and the planner never sees the runtime: it gets the capability manifest

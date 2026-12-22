@@ -7,7 +7,7 @@ and verified, and nothing runs that did not pass validation.
 
 ## Status
 
-This is v0.3, an early release. What exists:
+This is v0.4, an early release. What exists:
 
 - the lexer, parser, typed AST and diagnostics;
 - the type system;
@@ -23,11 +23,16 @@ This is v0.3, an early release. What exists:
   `llm.embed`, `data.extract`, `vector.rank`), served by Ollama or an
   OpenAI-compatible local server. Models are mapped to roles by the policy, and
   only local or private servers are used by default. See
-  [MODELS.md](docs/MODELS.md).
+  [MODELS.md](docs/MODELS.md);
+- a planner: `ael draft "task"` has a local model write the workflow, checks
+  it and feeds the errors back until it compiles, with a schema-constrained
+  JSON fallback. `ael eval` measures it on a built-in task set, and
+  `ael run --dry-run` runs a draft on synthesized results. See
+  [PLANNER.md](docs/PLANNER.md).
 
 The commands are `ael check`, `ael ast`, `ael capabilities list|describe`,
 `ael builtins`, `ael compile`, `ael ir`, `ael plan`, `ael visualize`, `ael run`,
-`ael policy`, `ael models`, `ael runs`, `ael inspect`, `ael approve`, `ael resume` and
+`ael policy`, `ael models`, `ael draft`, `ael eval`, `ael runs`, `ael inspect`, `ael approve`, `ael resume` and
 `ael replay`.
 
 Real filesystem and document capabilities run under a trusted policy file
@@ -37,7 +42,6 @@ every call, and irreversible effects need approval. See
 
 **Not implemented yet:**
 
-- the planner;
 - model-backed agents.
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the PR-by-PR plan and the research
@@ -107,3 +111,4 @@ workflow summarize_documents {
 - [RUNTIME_SPEC.md](docs/RUNTIME_SPEC.md): scheduling, states, retries, verification, errors, bindings, persistence, resume and replay.
 - [SECURITY.md](docs/SECURITY.md): trust boundaries, policy, permissions and approvals.
 - [MODELS.md](docs/MODELS.md): model roles, what is sent to the server, structured output, errors.
+- [PLANNER.md](docs/PLANNER.md): drafting workflows with a local model, the repair loop, the fallback, the eval set.

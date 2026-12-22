@@ -4,7 +4,7 @@ AEL treats every workflow as untrusted input, whether a person wrote it or a
 model generated it. A workflow can describe what it wants. Only the person
 running AEL decides what it gets.
 
-> Implemented as of v0.3 (PR 7): everything in this document except the
+> Implemented as of v0.4 (PR 8): everything in this document except the
 > sections marked *planned*.
 
 ## Trust boundaries
@@ -14,7 +14,7 @@ running AEL decides what it gets.
 | The policy file (`ael.toml`, or `--policy`) | yes: written by the operator | yes: it sets the maximum |
 | Capability manifests (built-in, `AEL_MANIFEST_PATH`, `--manifest`) | yes: operator configuration | no: they only *require* scopes |
 | Workflow source and compiled IR | **no** | no: they can only narrow |
-| Output of an LLM planner (PR 8) | **no** | no: it goes through the same checks |
+| Output of the planner (`ael draft`) | **no** | no: it goes through the same checks, and is never run by the planner |
 | Capability results | no: validated against the contract | no |
 
 ## Layers of defence
@@ -94,6 +94,20 @@ choices made by whoever constructs the runtime.
 - Model output is untrusted. Structured replies are validated against the schema before any step sees them, and a model cannot raise permissions: everything it produces is data.
 - Model results are stored in the run store like any step result. Prompts are rebuilt from stored arguments, so treat the store as holding the documents you sent to the model.
 - Input longer than `max_input_chars` is refused, never truncated silently.
+
+## The planner
+
+`ael draft` asks a local model for a workflow. What comes back is treated as
+untrusted input:
+
+- It is parsed and checked like hand-written source, and accepted only when it has no errors.
+- It is written out as text. The planner never runs it.
+- Running it is a separate, explicit `ael run`, under the policy, with approvals. `ael run --dry-run` first runs it on synthesized results that touch nothing.
+- Permissions a draft declares can only narrow the policy, like those of any other workflow.
+- The model sees the language reference and the capability catalog, plus the policy's grants only with `--policy-hint`.
+
+A dry run binds every capability to a synthesized implementation and refuses
+any real one, so a dry run cannot read, write or call anything.
 
 ## The run store
 

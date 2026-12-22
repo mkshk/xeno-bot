@@ -686,7 +686,12 @@ class Parser:
             if tok.text in ("agent", "workflow"):  # agent.x / workflow.x references in expressions
                 self.advance()
                 return A.Name(tok.text, sp)
-            raise self.fail("E0122", f"'{tok.text}' cannot start an expression")
+            hints = {
+                "for": "there are no comprehensions: field access on a list projects (`docs.content` is the list "
+                       "of every doc's content); to call a capability per item, use a `for each` loop of steps",
+                "if": "there are no conditional expressions: use default(x, fallback), or an `if` block of steps",
+            }
+            raise self.fail("E0122", f"'{tok.text}' cannot start an expression", hint=hints.get(tok.text))
         if tok.kind is T.IDENT:
             self.advance()
             if self.check(T.LPAREN):
@@ -808,4 +813,15 @@ def parse_type(text: str) -> A.TypeExpr:
     return t
 
 
-__all__ = ["parse", "parse_type", "Parser", "Diagnostic"]
+def parses_as_expression(text: str) -> bool:
+    """Whether `text` is exactly one AEL expression (used to tell expressions from plain text)."""
+    diags = Diagnostics()
+    try:
+        parser = Parser(tokenize(text), diags)
+        parser.expression()
+        return diags.ok and parser.check(T.EOF)
+    except (_Sync, CompileError, Exception):
+        return False
+
+
+__all__ = ["parse", "parse_type", "parses_as_expression", "Parser", "Diagnostic"]

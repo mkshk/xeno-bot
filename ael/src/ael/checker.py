@@ -142,6 +142,21 @@ def did_you_mean(name: str, candidates) -> str | None:
     return f"did you mean '{close[0]}'?" if close else None
 
 
+def _string_literal(e) -> str | None:
+    if isinstance(e, A.Literal) and isinstance(e.value, str):
+        return e.value
+    if isinstance(e, A.Interp) and all(isinstance(p, str) for p in e.parts):
+        return "".join(e.parts)
+    return None
+
+
+def _field_hint(name: str, rec: Record) -> str:
+    hint = did_you_mean(name, rec.field_names) or f"fields: {', '.join(rec.field_names)}"
+    if name in ("content", "text") and "path" in rec.field_names:
+        hint += "; to get a file's text, call document.extract_text or filesystem.read with `path: x.path`"
+    return hint
+
+
 def _merge_effect(a: str, b: str) -> str:
     return a if ty.effect_rank(a) >= ty.effect_rank(b) else b
 
@@ -441,8 +456,15 @@ class Checker:
                 self.err("E0310", f"permission '{entry.key}' is given twice", entry.span)
             granted.add(entry.key)
             if entry.key not in known:
-                self.err("E0302", f"unknown permission scope '{entry.key}'", entry.span,
-                         hint=did_you_mean(entry.key, known) or f"known scopes: {', '.join(sorted(known))}")
+                spec = self.registry.resolve(entry.key) if "." in entry.key else None
+                if spec is not None:  # a capability named where a scope belongs: a common mix-up
+                    needs = sorted({p.scope for p in spec.permissions})
+                    hint = (f"'{entry.key}' is a capability, not a scope; " +
+                            (f"it needs {', '.join(needs)}" if needs else "it needs no permission: leave it out") +
+                            f". Scopes: {', '.join(sorted(known))}")
+                else:
+                    hint = did_you_mean(entry.key, known) or f"known scopes: {', '.join(sorted(known))}"
+                self.err("E0302", f"unknown permission scope '{entry.key}'", entry.span, hint=hint)
             if not isinstance(entry.value, A.ListExpr):
                 self.err("E0308", f"permission '{entry.key}' must be a list of paths or resources", entry.span,
                          hint=f'e.g. {entry.key}: ["./data"]')
@@ -686,9 +708,17 @@ class Checker:
                     schema_args[arg.key] = arg.value.id
                     self.result.expr_types[id(arg.value)] = ty.SCHEMA
                 else:
+                    quoted = _string_literal(arg.value)
+                    if quoted is not None and quoted in self.result.schemas:
+                        hint = f"write the schema's name without quotes: `{arg.key}: {quoted}`"
+                    elif quoted is not None:
+                        hint = (f"declare `schema {quoted} {{ field: Type ... }}` at the top level and pass its name "
+                                f"without quotes: `{arg.key}: {quoted}`")
+                    else:
+                        hint = (did_you_mean(getattr(arg.value, "id", ""), self.result.schemas)
+                                or "declare one with `schema Name { field: Type }` and pass its name")
                     self.err("E0218", f"argument '{arg.key}' of {ref} must name a schema", arg.value.span,
-                             hint=did_you_mean(getattr(arg.value, "id", ""), self.result.schemas)
-                             or "declare one with `schema Name { field: Type }`")
+                             hint=hint)
                 continue
             t = self.expr(arg.value, scope)
             self.expect_assignable(t, param.type, arg.value, f"argument '{arg.key}' of {ref}")
@@ -761,7 +791,14 @@ class Checker:
                 self.err("E0205", f"'{name}' is used before it is defined", span,
                          hint=f"it is defined at line {where.line}; AEL binds names top to bottom")
             else:
-                self.err("E0205", f"unknown name '{name}'", span, hint=did_you_mean(name, scope.visible()))
+                inputs = scope.lookup("input")
+                if inputs is not None and isinstance(inputs.type, Record) and inputs.type.field(name) is not None:
+                    hint = f"inputs are read through `input`: write `input.{name}`"
+                elif name == "output":
+                    hint = "outputs are declared in `output { name = expr }` and cannot be read"
+                else:
+                    hint = did_you_mean(name, scope.visible())
+                self.err("E0205", f"unknown name '{name}'", span, hint=hint)
             return None
         cur = dict(self.branches)
         for gid, idx in sym.branches:
@@ -835,7 +872,7 @@ class Checker:
             if ftype is not None:
                 return wrap(ftype)
             self.err("E0207", f"{base} has no field '{e.name}'", e.span,
-                     hint=did_you_mean(e.name, base.field_names) or f"fields: {', '.join(base.field_names)}")
+                     hint=_field_hint(e.name, base))
             return ERROR
         if isinstance(base, ListT) and isinstance(base.elem.strip(), Record):
             rec = base.elem.strip()
@@ -843,13 +880,14 @@ class Checker:
             if ftype is not None:  # projection: files.path is the list of every file's path
                 return wrap(ListT(ty.optional(ftype) if base.elem.optional else ftype))
             self.err("E0207", f"{rec} has no field '{e.name}'", e.span,
-                     hint=did_you_mean(e.name, rec.field_names))  # type: ignore[union-attr]
+                     hint=_field_hint(e.name, rec))  # type: ignore[arg-type]
             return ERROR
         if isinstance(base, ListT) and base.elem == ANY:
             return wrap(ListT(ANY))
         if isinstance(base, MapT):
             return ty.optional(base.value)
-        self.err("E0207", f"{base} has no field '{e.name}'", e.span)
+        self.err("E0207", f"{base} has no field '{e.name}'", e.span,
+                 hint=f"this is a {base} value itself, not a record: use it directly")
         return ERROR
 
     def index(self, e: A.Index, scope: Scope) -> Type:
