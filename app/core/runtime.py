@@ -79,7 +79,7 @@ def build_runtime(
     scheduler = GpuScheduler(session_factory, monitor=monitor or get_gpu_monitor())
     embedder = EmbeddingService(ollama, registry)
     llm = LLMService(ollama, registry, session_factory=session_factory)
-    warmer = ModelWarmer(ollama, registry, scheduler)
+    warmer = ModelWarmer(ollama, registry, scheduler, session_factory=session_factory)
     generation = GenerationService(comfyui, ollama, storage, scheduler, session_factory, registry, workflows, warmer=warmer)
     executor = ToolExecutor(session_factory, generation, llm, embedder, storage, scheduler, registry)
     agent = AgentService(llm, embedder, storage, scheduler, executor, session_factory, registry)

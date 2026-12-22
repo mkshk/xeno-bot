@@ -90,6 +90,12 @@ services:
       # stalled for a minute or more. Persist it next to the models, at 4 GiB.
       CUDA_CACHE_PATH: /root/.ollama/cuda-cache
       CUDA_CACHE_MAXSIZE: "4294967296"
+      # Prompt (KV) cache, like hosted APIs' prompt caching: the conversation in
+      # the model's slot (VRAM) is reused on an exact prefix match, and recent
+      # prompts' KV states are kept in RAM (LRU, capped here in MiB) so going
+      # back to another conversation is also a cache hit. Lost when a model is
+      # unloaded; the API re-primes recent conversations (PROMPT_CACHE_TTL_S).
+      LLAMA_ARG_CACHE_RAM: ${OLLAMA_PROMPT_CACHE_RAM_MIB:-2048}
     volumes:
       - ${XENO_DATA_DIR}/ollama:/root/.ollama
     ports:
@@ -198,6 +204,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?run ./xeno.sh init to create .env}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
       OLLAMA_BASE_URL: http://ollama:11434
+      # Same keep-alive as the Ollama server (API requests send it explicitly).
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:--1}
+      PROMPT_CACHE_TTL_S: ${PROMPT_CACHE_TTL_S:-1800}
       COMFYUI_BASE_URL: http://comfyui:8188
       S3_ENDPOINT_URL: http://seaweedfs:8333
       S3_ACCESS_KEY: ${S3_ACCESS_KEY}

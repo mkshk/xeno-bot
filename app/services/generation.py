@@ -252,13 +252,15 @@ class GenerationService:
         return job
 
     def _rewarm(self, tags: list[str]) -> None:
-        """Bring back the chat models the job evicted, so the next message is not cold.
+        """Bring back the chat models the job evicted, and re-prime recent conversations'
+        prompt caches, so the next message is neither a cold load nor a full re-read.
 
         Runs once the GPU lock is released (the warmer skips while it is held).
         """
         if self.warmer is None:
             return
-        targets = self.warmer.targets_from_tags(tags or []) or self.warmer.default_targets()
+        warmer = self.warmer
+        targets = warmer.targets_from_tags(tags or []) or warmer.default_targets()
 
         async def _after_release() -> None:
             for _ in range(60):
@@ -268,7 +270,7 @@ class GenerationService:
                 except Exception:  # noqa: BLE001 - try again next second
                     continue
                 if not locked:
-                    self.warmer.warm(targets, reason="after generation")
+                    await warmer.warm_with_primes(targets, reason="after generation")
                     return
 
         task = asyncio.create_task(_after_release())

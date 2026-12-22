@@ -199,11 +199,16 @@ let warmTimer = null;
 let lastWarmed = null;
 function warmSelectedModel() {
   const modelId = $("model-select").value;
-  if (!modelId || !state.token || modelId === lastWarmed) return;
+  // In an open conversation also rebuild its prompt cache (see /api/chat/prime).
+  const key = `${modelId}|${state.attach ? "" : state.conversationId || ""}`;
+  if (!modelId || !state.token || key === lastWarmed) return;
   clearTimeout(warmTimer);
   warmTimer = setTimeout(() => {
-    lastWarmed = modelId;
-    api("/api/models/warm", { method: "POST", body: { model_id: modelId } }).catch(() => { lastWarmed = null; });
+    lastWarmed = key;
+    const req = state.conversationId && !state.attach
+      ? api("/api/chat/prime", { method: "POST", body: { conversation_id: state.conversationId, model_id: modelId } })
+      : api("/api/models/warm", { method: "POST", body: { model_id: modelId } });
+    req.catch(() => { lastWarmed = null; });
   }, 400);
 }
 
@@ -367,6 +372,31 @@ function artifactNode(art) {
   return wrap;
 }
 
+/* Token accounting for one reply: prompt tokens (and how many came from the
+   prompt cache), generated tokens and speed. Hover for the full breakdown. */
+function usageNode(u) {
+  const n = (v) => Number(v || 0).toLocaleString();
+  const parts = [];
+  if (u.prompt_tokens) {
+    const pct = Math.round((100 * (u.cache_read_tokens || 0)) / u.prompt_tokens);
+    parts.push(`${n(u.prompt_tokens)} in${u.cache_read_tokens ? ` (${pct}% cached)` : ""}`);
+  }
+  if (u.output_tokens) parts.push(`${n(u.output_tokens)} out`);
+  if (u.ttft_ms != null) parts.push(`first token ${(u.ttft_ms / 1000).toFixed(1)}s`);
+  if (u.decode_tps) parts.push(`${Math.round(u.decode_tps)} tok/s`);
+  const node = el("div", "usage", parts.join(" · "));
+  node.title = [
+    `Prompt: ${n(u.prompt_tokens)} tokens (${n(u.input_tokens)} processed, ${n(u.cache_read_tokens)} from cache)`,
+    `Output: ${n(u.output_tokens)} tokens`,
+    u.context_window ? `Context window: ${n(u.context_window)} tokens` : "",
+    u.history_dropped ? `Oldest ${u.history_dropped} messages left out to fit the context` : "",
+    u.load_ms ? `Model load: ${(u.load_ms / 1000).toFixed(1)}s` : "",
+    u.prefill_ms != null ? `Prompt processing: ${n(u.prefill_ms)} ms${u.prefill_tps ? ` (${Math.round(u.prefill_tps)} tok/s)` : ""}` : "",
+    u.decode_ms != null ? `Generation: ${n(u.decode_ms)} ms` : "",
+  ].filter(Boolean).join("\n");
+  return node;
+}
+
 function renderMessage(m) {
   const row = el("div", `msg ${m.role}`);
   const bubble = el("div", "bubble");
@@ -390,6 +420,7 @@ function renderMessage(m) {
     });
     bubble.appendChild(rowC);
   }
+  if (meta.usage && m.role === "assistant") bubble.appendChild(usageNode(meta.usage));
   if (meta.pending_approval) bubble.appendChild(approvalCard(meta.pending_approval, meta.run_id));
   if (meta.steps && meta.steps.length) {
     const details = el("details", "steps");
@@ -614,6 +645,7 @@ async function sendStreaming(text, modelId, attach) {
           $("messages").scrollTop = $("messages").scrollHeight;
         } else if (event.type === "done") {
           assistant.model_id = event.model || assistant.model_id;
+          if (event.usage) assistant.meta.usage = event.usage;
           assistant.meta.citations = event.citations || assistant.meta.citations || [];
           if (event.conversation_id) state.conversationId = event.conversation_id;
         } else if (event.type === "error") {

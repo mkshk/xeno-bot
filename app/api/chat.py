@@ -17,7 +17,8 @@ from app.db.models import Conversation, Document, Message
 from app.services.documents import build_rag_context, search_documents
 from app.services.gpu_scheduler import GpuBusyError
 from app.services.memory import format_memory_context, search_memories
-from app.services.prompts import render_prompt
+from app.models.registry import num_ctx
+from app.services.chat_context import plan_chat
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -30,7 +31,11 @@ async def _owned_conversation(session: AsyncSession, user_id: UUID, conversation
     return conv
 
 
-async def _recent_messages(session: AsyncSession, conversation_id: UUID, limit: int = 12, exclude_id: UUID | None = None) -> list[Message]:
+async def _recent_messages(
+    session: AsyncSession, conversation_id: UUID, limit: int = 1000, exclude_id: UUID | None = None
+) -> list[Message]:
+    """Conversation history, oldest first. The token budget (chat_context.window)
+    decides how much of it reaches the model; the limit only bounds the query."""
     stmt = select(Message).where(Message.conversation_id == conversation_id)
     if exclude_id is not None:
         stmt = stmt.where(Message.id != exclude_id)
@@ -145,18 +150,6 @@ def _sse(payload: dict[str, Any]) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
 
 
-def _build_chat_messages(history: list[Message], user_content: str, memories: str, rag_context: str) -> list[dict[str, Any]]:
-    system = render_prompt("chat_system", memories=memories)
-    if rag_context:
-        system += "\n\n" + render_prompt("rag_answer", context=rag_context, question=user_content)
-    messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
-    for msg in history:
-        if msg.role in ("user", "assistant") and msg.content:
-            messages.append({"role": msg.role, "content": msg.content[:4000]})
-    messages.append({"role": "user", "content": user_content})
-    return messages
-
-
 async def _load_chat_image(session: AsyncSession, user_id: UUID, key: str) -> bytes:
     key = key.strip()
     allowed = key.startswith(f"uploads/{user_id}/")
@@ -181,6 +174,41 @@ def _get_storage():
     from app.core.runtime import get_runtime as _get
 
     return _get().storage
+
+
+class PrimeRequest(BaseModel):
+    conversation_id: UUID
+    model_id: Optional[str] = None
+
+
+@router.post("/chat/prime", status_code=status.HTTP_202_ACCEPTED)
+async def prime_conversation(
+    body: PrimeRequest, user: CurrentUser, session: DbSession, runtime: Runtime = Depends(get_runtime)
+) -> dict[str, Any]:
+    """Warm a conversation's prompt cache before the user sends (the UI calls this on open).
+
+    Loads the model and replays the conversation's prefix with num_predict=1,
+    exactly as the next message will start, so that message only processes the
+    new turn. Fire-and-forget; skipped while another GPU task holds the lock.
+    """
+    await _owned_conversation(session, user.id, body.conversation_id)
+    model_id = body.model_id
+    if model_id is not None and runtime.registry.get(model_id) is None:
+        raise HTTPException(status_code=404, detail=f"Unknown model id: {model_id}")
+    warmer = runtime.warmer
+    prime = await warmer.conversation_prime(body.conversation_id, model_id)
+    spec = warmer.spec_for_tag(prime.tag) if prime else warmer.chat_spec(model_id)
+    tasks = warmer.targets_for(spec.id) if spec else []
+    if prime is not None:
+        tasks.append(prime)
+    started = warmer.warm(tasks, reason="conversation opened") if tasks else False
+    return {
+        "conversation_id": str(body.conversation_id),
+        "model_id": spec.id if spec else None,
+        "warming": started,
+        "priming": started and prime is not None,
+        "prefix_messages": len(prime.messages) if prime and prime.messages else 0,
+    }
 
 
 @router.post("/chat/stream")
@@ -242,7 +270,8 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                     except Exception as exc:  # noqa: BLE001
                         logger.warning("Memory search failed: %s", exc)
                         memory_items = []
-                    memories_text = format_memory_context(memory_items, max_chars=2000)
+                    # No block at all without hits: "(none yet)" would only change the prompt.
+                    memories_text = format_memory_context(memory_items, max_chars=2000) if memory_items else ""
                     rag_context = ""
                     if body.use_documents and not is_vision:
                         try:
@@ -266,6 +295,7 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                     thinking_text = ""
                     prompt_tokens = 0
                     completion_tokens = 0
+                    usage: dict[str, Any] = {}
                     used_model = model_label
                     if is_vision:
                         img = await _load_chat_image(gen_session, user.id, body.image_key or "")
@@ -278,13 +308,20 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                         )
                         used_model = reply.model_id
                         prompt_tokens, completion_tokens = reply.prompt_tokens, reply.completion_tokens
+                        usage = dict(reply.usage)
                         final_text = reply.content
                         if final_text:
                             yield _sse({"type": "token", "content": final_text, "model": used_model})
                     else:
-                        messages = _build_chat_messages(history_rows, message_text, memories_text, rag_context)
+                        plan = plan_chat(
+                            history_rows,
+                            message_text,
+                            num_ctx(runtime.registry.require(model_label)),
+                            memories=memories_text,
+                            rag_context=rag_context,
+                        )
                         async for event in runtime.llm.stream_chat(
-                            messages,
+                            plan.messages,
                             model_id=model_label,
                             user_id=user.id,
                             conversation_id=conversation_id,
@@ -301,6 +338,9 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                                 used_model = event.get("model", used_model)
                                 prompt_tokens = event.get("prompt_tokens", 0)
                                 completion_tokens = event.get("completion_tokens", 0)
+                                usage = dict(event.get("usage") or {})
+                                usage["history_messages"] = plan.history_used
+                                usage["history_dropped"] = plan.history_dropped
                             elif event["type"] == "error":
                                 yield _sse({"type": "error", "error": event.get("error", "Model error")})
                                 return
@@ -316,6 +356,7 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                             "citations": citations,
                             "memory_used": [m["content"] for m in memory_items],
                             **({"thinking": thinking_text[:20000]} if thinking_text else {}),
+                            **({"usage": usage} if usage else {}),
                         },
                     )
                     gen_session.add(assistant)
@@ -333,6 +374,7 @@ async def chat_stream(body: ChatRequest, user: CurrentUser, session: DbSession, 
                         "model": used_model,
                         "prompt_tokens": prompt_tokens,
                         "completion_tokens": completion_tokens,
+                        "usage": usage,
                         "citations": citations,
                     })
         except Exception as exc:  # noqa: BLE001 - surface as SSE error

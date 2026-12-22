@@ -202,6 +202,20 @@ Inference on the 3070 runs at the expected speed (~45-60 tok/s for 7-9B Q4 model
 
 The API also preloads models (`app/services/warmup.py`, disable with `OLLAMA_WARMUP=false`): the default chat + embedding models at startup, the model picked in the UI before you send (`POST /api/models/warm`), and whatever was loaded before a ComfyUI job once that job releases the GPU. Preloads never take the GPU lock and skip while a GPU task holds it; generation jobs wait for an in-flight preload before freeing VRAM. Result: first token ~0.7 s on a warm model, ~5-13 s when switching to another chat model.
 
+### Prompt caching and token accounting
+
+llama.cpp reuses the KV cache for the longest **exact prefix** a prompt shares with an earlier one (the same rule as hosted prompt caching): a cached token costs ~0.05 ms instead of ~0.7 ms to process. Xeno builds prompts to maximise that:
+
+- **Layout, most to least stable** (`app/services/chat_context.py`): a static system prompt, then the history, then the new user turn carrying this turn's memory hits and document excerpts. (They used to sit in the system prompt, so the first tokens changed on every message and nothing was reused.)
+- **History by token budget, not message count**: it fills the model's context window minus reserves for the reply and the new turn, and drops the oldest messages `CHAT_HISTORY_STEP` (8) at a time, so the prefix stays identical between drops.
+- **Fixed context per model**: `context` in `config/models.yaml` is sent as `num_ctx` with every request for that tag (a different value reloads the model); the values were measured to keep each model 100% on the GPU beside the embedding model.
+- **Cache tiers**: the live conversation's KV in VRAM; recent prompts in RAM (`OLLAMA_PROMPT_CACHE_RAM_MIB`, default 2048, LRU), so returning to another conversation or repeating a long document is also a hit.
+- **Keeping it warm (TTL)**: the cache dies with the model. After startup, after a ComfyUI job, and when you open a conversation or pick a model, the API replays the conversation's prefix with `num_predict=1` (`POST /api/chat/prime`). Automatic re-priming covers conversations active within `PROMPT_CACHE_TTL_S` (default 1800 s), up to 2, on one model.
+
+Every reply records Claude-API-style usage in `meta.usage` (shown under each reply in the UI; hover for details): `prompt_tokens` = `input_tokens` (processed) + `cache_read_tokens`, `output_tokens`, time to first token, prompt/generation speed and model load time. `GET /api/usage?days=30` totals them per model with the cache hit rate.
+
+Measured (Qwen3.5 9B, ~1.5k-token conversation): follow-up turns 90-98% cached with first token in 0.2-0.3 s; after switching to another model and back, the re-primed conversation was 98% cached (first token 0.19 s) instead of a full re-read.
+
 ## Project Structure
 
 ```

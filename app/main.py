@@ -16,6 +16,7 @@ from app.api.generation_routes import images_router, jobs_router, videos_router
 from app.api.memories import router as memories_router
 from app.api.models import router as models_router
 from app.api.system import router as system_router
+from app.api.usage import router as usage_router
 from app.core.config import production_config_errors, settings
 from app.core.runtime import Runtime, get_runtime
 from app.db.connection import async_session_maker, ensure_gpu_lock_row, init_db, schema_drift
@@ -51,8 +52,10 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
             await active_runtime.generation.recover()
         except Exception as exc:  # noqa: BLE001 - never block startup on recovery
             logger.exception("Generation job recovery failed: %s", exc)
-        # Preload the default chat + embedding models so the first chat is not cold.
-        active_runtime.warmer.warm(reason="startup")
+        # Preload the default chat + embedding models and re-prime the prompt
+        # caches of recently active conversations, so the first chat is not cold.
+        warmer = active_runtime.warmer
+        active_runtime.spawn(warmer.warm_with_primes(warmer.default_targets(), reason="startup"))
         try:
             await active_runtime.storage.ensure_bucket()
         except Exception as exc:  # noqa: BLE001 - storage may come up slightly later
@@ -81,6 +84,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
         memories_router,
         files_router,
         system_router,
+        usage_router,
     ):
         app.include_router(router)
 

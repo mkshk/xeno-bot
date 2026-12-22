@@ -242,3 +242,12 @@ button.ghost.small { align-self: flex-start; padding: 5px 12px; font-size: 13px;
 details.thinking { margin: 4px 0 10px; border-left: 2px solid var(--border); padding-left: 10px; color: var(--muted); font-size: 13px; }
 details.thinking summary { cursor: pointer; user-select: none; }
 details.thinking .thinking-text { white-space: pre-wrap; margin-top: 6px; max-height: 320px; overflow: auto; }
+
+/* Per-reply token accounting */
+.usage {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted, #8a8f98);
+  cursor: help;
+  user-select: none;
+}

@@ -18,6 +18,7 @@ class ModelSpec(BaseModel):
     default: bool = False
     fallback: Optional[str] = None
     dimension: Optional[int] = None
+    # Context window (num_ctx) sent to Ollama with every request for this tag.
     context: Optional[int] = None
     tools: bool = False
     # Reasoning ("thinking") support as served by Ollama:
@@ -33,6 +34,14 @@ class ModelSpec(BaseModel):
     supports_i2v: bool = False
     files: dict[str, str] = Field(default_factory=dict)
     defaults: dict[str, Any] = Field(default_factory=dict)
+
+
+DEFAULT_NUM_CTX = 4096
+
+
+def num_ctx(spec: "ModelSpec") -> int:
+    """The context window to request; constant per Ollama tag so it never forces a reload."""
+    return int(spec.context or DEFAULT_NUM_CTX)
 
 
 def think_flag(spec: "ModelSpec", requested: Optional[bool] = None) -> Optional[bool]:

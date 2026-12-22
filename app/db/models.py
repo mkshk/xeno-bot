@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Optional
 from uuid import UUID, uuid4
 
@@ -31,8 +31,16 @@ def _uuid_pk() -> Mapped[UUID]:
     return mapped_column(Uuid, primary_key=True, default=uuid4)
 
 
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _now() -> Mapped[datetime]:
-    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Set by the app (microseconds, distinct per row) rather than only by the
+    # database: Postgres now() is the transaction start, so rows written in one
+    # transaction (and SQLite's 1 s resolution) would tie and come back in
+    # arbitrary order - e.g. an assistant reply before its question.
+    return mapped_column(DateTime(timezone=True), default=_utcnow, server_default=func.now(), nullable=False)
 
 
 class User(Base):
@@ -235,6 +243,8 @@ class ExecutionLog(Base):
     response: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     prompt_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # Prompt tokens served from the KV/prompt cache (subset of prompt_tokens).
+    cached_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     latency_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

@@ -16,7 +16,7 @@ import yaml
 from app.db.connection import async_session_maker
 from app.services.gpu_scheduler import GpuScheduler
 from app.services.ollama_client import OllamaClient, keep_alive_value
-from app.services.warmup import ModelWarmer
+from app.services.warmup import ModelWarmer, WarmTask
 
 ROOT = Path(__file__).resolve().parents[1]
 OLLAMA = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["ollama"]
@@ -134,11 +134,18 @@ async def test_unload_all_returns_the_models_it_unloaded():
 class RecordingOllama:
     def __init__(self, delay: float = 0.0):
         self.loaded: list[tuple[str, bool]] = []
+        self.ctx: dict[str, int | None] = {}
+        self.primes: list[tuple[str, list, dict]] = []
         self.delay = delay
 
-    async def preload(self, model, embedding=False, timeout=None):
+    async def preload(self, model, embedding=False, num_ctx=None, timeout=None):
         await asyncio.sleep(self.delay)
         self.loaded.append((model, embedding))
+        self.ctx[model] = num_ctx
+
+    async def chat(self, model, messages, options=None, think=None, **kwargs):
+        await asyncio.sleep(self.delay)
+        self.primes.append((model, messages, options or {}))
 
 
 @pytest.fixture
@@ -155,15 +162,18 @@ async def _drain(warmer: ModelWarmer) -> None:
     raise AssertionError("warm-up did not finish")
 
 
-async def test_default_warmup_loads_embedding_then_default_chat_model(warmer):
+async def test_default_warmup_loads_chat_model_then_embedding_model(warmer):
     assert warmer.warm(reason="startup")
     await _drain(warmer)
-    assert warmer.ollama.loaded == [("qwen3-embedding:0.6b", True), ("qwen3.5:9b-q4_K_M", False)]
+    # Big model first: Ollama would evict the embedding model to fit a pessimistic estimate.
+    assert warmer.ollama.loaded == [("qwen3.5:9b-q4_K_M", False), ("qwen3-embedding:0.6b", True)]
+    assert warmer.ollama.ctx["qwen3.5:9b-q4_K_M"] == 8192, "preload must use the context real requests send"
 
 
 async def test_selected_model_is_warmed_with_the_embedding_model(warmer):
     assert warmer.targets_for("deepseek-r1:8b") == [
-        ("qwen3-embedding:0.6b", True), ("deepseek-r1:8b-0528-qwen3-q4_K_M", False)
+        WarmTask("deepseek-r1:8b-0528-qwen3-q4_K_M", num_ctx=8192),
+        WarmTask("qwen3-embedding:0.6b", embedding=True),
     ]
     assert warmer.targets_for("sd15") == [], "ComfyUI models are not preloaded through Ollama"
     assert warmer.targets_for("no-such-model") == []
@@ -181,14 +191,14 @@ async def test_warmup_never_runs_while_a_gpu_task_holds_the_lock(warmer):
 
 async def test_concurrent_warm_requests_coalesce_and_quiesce_waits(warmer):
     warmer.ollama.delay = 0.05
-    warmer.warm([("a", False)])
-    warmer.warm([("b", False)])
-    warmer.warm([("b", False)])
+    warmer.warm([WarmTask("a")])
+    warmer.warm([WarmTask("b")])
+    warmer.warm([WarmTask("b")])
     await _drain(warmer)
     assert warmer.ollama.loaded == [("a", False), ("b", False)]
 
-    warmer.warm([("c", False)])
-    warmer.warm([("d", False)])
+    warmer.warm([WarmTask("c")])
+    warmer.warm([WarmTask("d")])
     await warmer.quiesce()
     assert not warmer.busy
     assert ("d", False) not in warmer.ollama.loaded, "quiesce drops queued warm-ups before a GPU job"
@@ -201,7 +211,7 @@ async def test_disabled_warmer_does_nothing(runtime):
 
 def test_registry_tags_map_back_to_embedding_flags(warmer):
     assert warmer.targets_from_tags(["qwen3.5:9b-q4_K_M", "qwen3-embedding:0.6b"]) == [
-        ("qwen3-embedding:0.6b", True), ("qwen3.5:9b-q4_K_M", False)
+        WarmTask("qwen3.5:9b-q4_K_M", num_ctx=8192), WarmTask("qwen3-embedding:0.6b", embedding=True)
     ]
 
 
@@ -216,8 +226,8 @@ async def test_generation_waits_for_warmup_then_restores_evicted_models(runtime,
     async def quiesce(timeout_s=120.0):
         events.append("quiesce")
 
-    def warm(targets=None, reason=""):
-        events.append(f"warm:{[t[0] for t in targets]}:{reason}")
+    async def warm_with_primes(targets, reason=""):
+        events.append(f"warm:{[t.tag for t in targets]}:{reason}")
         return True
 
     async def unload_all():
@@ -238,7 +248,7 @@ async def test_generation_waits_for_warmup_then_restores_evicted_models(runtime,
         events.append("free")
 
     monkeypatch.setattr(warmer, "quiesce", quiesce)
-    monkeypatch.setattr(warmer, "warm", warm)
+    monkeypatch.setattr(warmer, "warm_with_primes", warm_with_primes)
     monkeypatch.setattr(gen, "warmer", warmer)
     monkeypatch.setattr(gen, "scheduler", scheduler)
     monkeypatch.setattr(gen, "_stopping", False)
@@ -268,7 +278,7 @@ async def test_generation_waits_for_warmup_then_restores_evicted_models(runtime,
         if any(e.startswith("warm") for e in events):
             break
         await asyncio.sleep(0.1)
-    assert events[-1] == "warm:['qwen3-embedding:0.6b', 'qwen3.5:9b-q4_K_M']:after generation"
+    assert events[-1] == "warm:['qwen3.5:9b-q4_K_M', 'qwen3-embedding:0.6b']:after generation"
 
 
 # ---------- API ----------
@@ -283,7 +293,7 @@ async def test_warm_endpoint(client, runtime, monkeypatch):
 
     ok = await client.post("/api/models/warm", json={"model_id": "qwen3:8b"}, headers=headers)
     assert ok.status_code == 202 and ok.json()["warming"] is True
-    assert calls[-1][-1] == ("qwen3:8b-q4_K_M", False)
+    assert calls[-1][0] == WarmTask("qwen3:8b-q4_K_M", num_ctx=8192)
 
     missing = await client.post("/api/models/warm", json={"model_id": "nope"}, headers=headers)
     assert missing.status_code == 404

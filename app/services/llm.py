@@ -3,14 +3,14 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.models import ExecutionLog
-from app.models.registry import ModelRegistry, ModelSpec, get_registry, think_flag
+from app.models.registry import ModelRegistry, ModelSpec, get_registry, num_ctx, think_flag
 from app.services.ollama_client import ChatResult, OllamaClient, OllamaError
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,7 @@ class LLMReply:
     prompt_tokens: int
     completion_tokens: int
     raw: dict[str, Any]
+    usage: dict[str, Any] = field(default_factory=dict)
 
 
 class LLMService:
@@ -83,9 +84,10 @@ class LLMService:
             model_name = spec.model or spec.id
             started = time.monotonic()
             prompt_text = log_prompt or json.dumps(messages[-1], ensure_ascii=False)[:4000]
+            spec_opts = {**opts, "num_ctx": num_ctx(spec)}  # constant per tag: never forces a reload
             try:
                 result: ChatResult = await self.ollama.chat(
-                    model_name, messages, tools=tools, format=format, options=opts, think=think_flag(spec, think)
+                    model_name, messages, tools=tools, format=format, options=spec_opts, think=think_flag(spec, think)
                 )
             except OllamaError as exc:
                 errors.append(f"{spec.id}: {exc}")
@@ -111,9 +113,13 @@ class LLMService:
                 response=result.content[:8000],
                 prompt_tokens=result.prompt_tokens,
                 completion_tokens=result.completion_tokens,
+                cached_tokens=result.usage.get("cache_read_tokens", 0),
                 latency_ms=int((time.monotonic() - started) * 1000),
                 status="ok",
-                meta={"tool_calls": [tc.get("function", {}).get("name") for tc in result.tool_calls]},
+                meta={
+                    "tool_calls": [tc.get("function", {}).get("name") for tc in result.tool_calls],
+                    "usage": {**result.usage, "context_window": spec_opts["num_ctx"]},
+                },
             )
             return LLMReply(
                 content=result.content,
@@ -122,6 +128,7 @@ class LLMService:
                 prompt_tokens=result.prompt_tokens,
                 completion_tokens=result.completion_tokens,
                 raw=result.raw,
+                usage={**result.usage, "context_window": spec_opts["num_ctx"]},
             )
         raise LLMError("All chat models failed: " + "; ".join(errors))
 
@@ -149,18 +156,26 @@ class LLMService:
             full: list[str] = []
             prompt_tokens = 0
             completion_tokens = 0
+            usage: dict[str, Any] = {}
+            first_token_at: float | None = None
+            spec_opts = {**opts, "num_ctx": num_ctx(spec)}  # constant per tag: never forces a reload
             try:
-                async for chunk in self.ollama.chat_stream(model_name, messages, options=opts, think=think_flag(spec, think)):
+                async for chunk in self.ollama.chat_stream(
+                    model_name, messages, options=spec_opts, think=think_flag(spec, think)
+                ):
                     if chunk.get("thinking"):
                         started_emitting = True
+                        first_token_at = first_token_at or time.monotonic()
                         yield {"type": "thinking", "content": chunk["thinking"], "model": spec.id}
                     content = chunk.get("content", "")
                     if content:
                         started_emitting = True
+                        first_token_at = first_token_at or time.monotonic()
                         full.append(content)
                     if chunk.get("done"):
                         prompt_tokens = chunk.get("prompt_tokens", 0) or prompt_tokens
                         completion_tokens = chunk.get("completion_tokens", 0) or completion_tokens
+                        usage = dict(chunk.get("usage") or {})
                     yield {"type": "token", "content": content, "model": spec.id}
             except OllamaError as exc:
                 errors.append(f"{spec.id}: {exc}")
@@ -189,14 +204,20 @@ class LLMService:
                 response="".join(full)[:8000],
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
+                cached_tokens=usage.get("cache_read_tokens", 0),
                 latency_ms=int((time.monotonic() - started) * 1000),
                 status="ok",
+                meta={"usage": usage},
             )
+            usage["context_window"] = spec_opts["num_ctx"]
+            if first_token_at is not None:
+                usage["ttft_ms"] = round((first_token_at - started) * 1000)
             yield {
                 "type": "done",
                 "model": spec.id,
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
+                "usage": usage,
                 "content": "".join(full),
             }
             return

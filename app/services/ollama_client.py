@@ -25,6 +25,32 @@ def keep_alive_value(value: str | int | None = None) -> str | int:
     return value
 
 
+def usage_from(data: dict[str, Any]) -> dict[str, Any]:
+    """Token and timing accounting from an Ollama final response, Claude-API style.
+
+    prompt_tokens is the whole prompt; cache_read_tokens were reused from the
+    KV/prompt cache (exact prefix match) and input_tokens were processed fresh.
+    """
+    prompt = int(data.get("prompt_eval_count", 0) or 0)
+    cached = min(prompt, int(data.get("prompt_eval_cached_count", 0) or 0))
+    output = int(data.get("eval_count", 0) or 0)
+    prefill_ns = int(data.get("prompt_eval_duration", 0) or 0)
+    decode_ns = int(data.get("eval_duration", 0) or 0)
+    fresh = prompt - cached
+    return {
+        "prompt_tokens": prompt,
+        "input_tokens": fresh,
+        "cache_read_tokens": cached,
+        "output_tokens": output,
+        "load_ms": round(int(data.get("load_duration", 0) or 0) / 1e6),
+        "prefill_ms": round(prefill_ns / 1e6),
+        "decode_ms": round(decode_ns / 1e6),
+        "total_ms": round(int(data.get("total_duration", 0) or 0) / 1e6),
+        "prefill_tps": round(fresh / (prefill_ns / 1e9), 1) if prefill_ns and fresh else None,
+        "decode_tps": round(output / (decode_ns / 1e9), 1) if decode_ns and output else None,
+    }
+
+
 @dataclass
 class ChatResult:
     content: str = ""
@@ -32,6 +58,7 @@ class ChatResult:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    usage: dict[str, Any] = field(default_factory=dict)
     done_reason: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
 
@@ -110,6 +137,7 @@ class OllamaClient:
             tool_calls=message.get("tool_calls", []) or [],
             prompt_tokens=int(data.get("prompt_eval_count", 0) or 0),
             completion_tokens=int(data.get("eval_count", 0) or 0),
+            usage=usage_from(data),
             done_reason=data.get("done_reason", ""),
             raw=data,
         )
@@ -142,14 +170,18 @@ class OllamaClient:
                         continue
                     chunk = json.loads(line)
                     message = chunk.get("message", {})
-                    yield {
+                    done = bool(chunk.get("done"))
+                    event = {
                         "type": "token",
                         "content": message.get("content", "") or "",
                         "thinking": message.get("thinking", "") or "",
-                        "done": bool(chunk.get("done")),
+                        "done": done,
                         "prompt_tokens": int(chunk.get("prompt_eval_count", 0) or 0),
                         "completion_tokens": int(chunk.get("eval_count", 0) or 0),
                     }
+                    if done:
+                        event["usage"] = usage_from(chunk)
+                    yield event
 
     async def embed(self, model: str, texts: list[str], timeout: float | None = None) -> list[list[float]]:
         if not texts:
@@ -215,13 +247,20 @@ class OllamaClient:
             pass
         return []
 
-    async def preload(self, model: str, embedding: bool = False, timeout: float | None = None) -> None:
-        """Load a model onto the GPU without generating anything, kept for keep_alive."""
+    async def preload(
+        self, model: str, embedding: bool = False, num_ctx: int | None = None, timeout: float | None = None
+    ) -> None:
+        """Load a model onto the GPU without generating anything, kept for keep_alive.
+
+        num_ctx must match what real requests send, or the first one reloads the model.
+        """
         if embedding:
             body: dict[str, Any] = {"model": model, "input": ["warmup"], "keep_alive": keep_alive_value()}
             await self._request("POST", "/api/embed", body, timeout=timeout or 300.0)
         else:
             body = {"model": model, "keep_alive": keep_alive_value()}
+            if num_ctx:
+                body["options"] = {"num_ctx": num_ctx}
             await self._request("POST", "/api/generate", body, timeout=timeout or 300.0)
 
     async def unload_all(self) -> list[str]:

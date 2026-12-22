@@ -5,6 +5,10 @@
 # Every model here is <= 13B parameters and quantised / offloaded for 8 GB.
 # Ollama models are pinned to explicit quantisation tags (Q4_K_M unless noted):
 # ~4.5 bits/weight keeps a 9B model around 6-7 GB, leaving room for an 8k context.
+# `context` is the num_ctx sent with EVERY request for that Ollama tag (a different
+# value makes Ollama reload the model). Each value was measured to keep the model
+# 100% on the GPU next to the 1 GB embedding model; entries sharing a tag must
+# use the same value. Larger contexts spill layers to the CPU and run ~3x slower.
 # Model file names must match config/comfyui_models.yaml (downloaded by docker/comfyui/download_models.py).
 
 models:
@@ -26,7 +30,7 @@ models:
     capability: chat
     backend: ollama
     model: qwen3.5:4b-q8_0
-    context: 8192
+    context: 16384
     tools: true
     thinking: optional
     fallback: qwen3:4b
@@ -70,7 +74,7 @@ models:
     capability: chat
     backend: ollama
     model: ministral-3:8b-instruct-2512-q4_K_M
-    context: 8192
+    context: 6144
     tools: true
     fallback: qwen3.5:9b
     description: Document processing, summarisation and extraction.
@@ -91,7 +95,7 @@ models:
     capability: chat
     backend: ollama
     model: llama3.1:8b
-    context: 8192
+    context: 4096
     tools: true
     fallback: qwen3:8b
     description: Strong general assistant with native tool calling.
@@ -111,7 +115,7 @@ models:
     capability: chat
     backend: ollama
     model: qwen2.5-coder:7b-instruct-q4_K_M
-    context: 8192
+    context: 16384
     tools: true
     fallback: qwen3:8b
     description: Programming and coding.
@@ -122,7 +126,7 @@ models:
     capability: vision
     backend: ollama
     model: qwen3-vl:8b-instruct-q4_K_M
-    context: 8192
+    context: 4096
     default: true
     fallback: qwen2.5vl:7b
     description: Image understanding; best vision model that fits 8 GB.
@@ -132,7 +136,7 @@ models:
     capability: vision
     backend: ollama
     model: ministral-3:8b-instruct-2512-q4_K_M
-    context: 8192
+    context: 6144
     fallback: qwen3-vl:8b
     description: Documents, forms and screenshots.
 
@@ -150,7 +154,7 @@ models:
     capability: vision
     backend: ollama
     model: qwen2.5vl:7b
-    context: 8192
+    context: 4096
     fallback: qwen2.5vl:3b
     description: Best image / document reasoning that fits 8 GB.
 
