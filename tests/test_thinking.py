@@ -29,6 +29,9 @@ def test_registry_thinking_modes():
     assert registry.require("deepseek-r1:8b").thinking == "always"
     assert registry.require("qwen3.5:9b").thinking == "optional"
     assert registry.require("qwen3-vl:8b").thinking == "none"
+    assert registry.default("vision").model == registry.default("chat").model, (
+        "the default vision model shares the chat model's tag, so images do not swap models"
+    )
 
 
 def _ollama_capture(seen: list[dict]):
