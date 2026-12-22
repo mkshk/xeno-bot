@@ -113,6 +113,16 @@ class Lowerer:
         }
         doc["types"] = {name: {"fields": {k: type_json(t, self.named) for k, t in rec.fields}}
                         for name, rec in sorted(self._all_named().items())}
+        for decl in self.r.module.schemas:  # defaults and descriptions of declared schemas (for models)
+            entry = doc["types"].get(decl.name)
+            if entry is None:
+                continue
+            defaults = {f.name: self.expr(f.default) for f in decl.fields if f.default is not None}
+            descriptions = {f.name: f.description for f in decl.fields if f.description}
+            if defaults:
+                entry["defaults"] = defaults
+            if descriptions:
+                entry["descriptions"] = descriptions
         doc["capabilities"] = dict(sorted(self.capabilities.items()))
         return doc
 

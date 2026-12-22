@@ -49,13 +49,22 @@
     {
       "name": "data.extract",
       "version": "1.0.0",
-      "description": "Extract a record matching a schema from text, using a local model.",
+      "description": "Extract a record matching a schema from text, using a local model (role from the policy).",
       "input": {
         "text": "String",
         "schema": "Schema",
         "instructions": {
           "type": "String?",
           "description": "Extra guidance for the model"
+        },
+        "role": {
+          "type": "String",
+          "default": "default",
+          "description": "model role from the policy's [models.roles] (default \"default\")"
+        },
+        "max_tokens": {
+          "type": "Int",
+          "default": 2048
         }
       },
       "output": {
@@ -66,7 +75,8 @@
       "timeout": "120s",
       "resources": [
         "gpu"
-      ]
+      ],
+      "implementation": "ael.capabilities.impl.llm:extract"
     }
   ]
 }

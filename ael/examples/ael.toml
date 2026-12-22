@@ -13,3 +13,16 @@ effects = ["irreversible", "external"]
 max_workers    = 4
 max_iterations = 100
 timeout        = "5m"
+
+# Local models for llm.*, data.extract and ask_documents.ael. Uncomment and name
+# models your server has (`ael models --check` tells you). If the server is
+# shared with other apps, set `options` to what they send for the same model
+# (Ollama reloads a model whose num_ctx changes). See docs/MODELS.md.
+#
+# [models]
+# url = "http://127.0.0.1:11434"
+# options = { num_ctx = 8192 }
+#
+# [models.roles]
+# default = "qwen3.5:9b"
+# embed = { model = "qwen3-embedding:0.6b", options = {} }

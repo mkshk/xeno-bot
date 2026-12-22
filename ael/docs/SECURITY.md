@@ -4,7 +4,7 @@ AEL treats every workflow as untrusted input, whether a person wrote it or a
 model generated it. A workflow can describe what it wants. Only the person
 running AEL decides what it gets.
 
-> Implemented as of v0.2 (PR 6): everything in this document except the
+> Implemented as of v0.3 (PR 7): everything in this document except the
 > sections marked *planned*.
 
 ## Trust boundaries
@@ -85,6 +85,15 @@ inputs are relative to the directory `ael run` is started in.
 A manifest's `implementation` is imported only from allowed module prefixes
 (`ael.capabilities.impl.` by default). Mocks and Python bindings are explicit
 choices made by whoever constructs the runtime.
+
+## Models
+
+- Model capabilities run only if the policy has a `[models]` section. A workflow chooses a role, never a model, a server or a key.
+- **Local by default.** Before every request, the server's address is resolved. A public address is refused (`RemoteModelRefused`) unless the policy sets `models.allow_remote = true`. AEL has no cloud dependency, and does not acquire one silently.
+- API keys, for servers that want one, are read from the environment variable the role names (`api_key_env`). They never appear in the policy, the workflow, the IR or the run store.
+- Model output is untrusted. Structured replies are validated against the schema before any step sees them, and a model cannot raise permissions: everything it produces is data.
+- Model results are stored in the run store like any step result. Prompts are rebuilt from stored arguments, so treat the store as holding the documents you sent to the model.
+- Input longer than `max_input_chars` is refused, never truncated silently.
 
 ## The run store
 

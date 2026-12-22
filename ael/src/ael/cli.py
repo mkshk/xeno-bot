@@ -10,6 +10,7 @@ Implemented now:  ael check FILE                 names, types, capabilities, per
                   ael visualize FILE|IR.json     a Mermaid flowchart
                   ael run FILE|IR.json           execute a workflow under the policy (ael.toml / --policy)
                   ael policy                     show the policy that `ael run` would use
+                  ael models [--check]           the model roles in the policy (and whether servers have them)
                   ael runs                       stored runs, newest first
                   ael inspect RUN                one stored run: nodes, approvals, events
                   ael approve RUN [NODE]         approve (or --deny) a pending approval
@@ -325,6 +326,42 @@ def _report_result(result, policy, as_json: bool, stored: bool) -> int:
             print(f"  run {result.run_id} is stored: fix the cause, then `ael resume {result.run_id}`",
                   file=sys.stderr)
     return {"succeeded": EXIT_OK, "cancelled": 130}.get(result.status, EXIT_INVALID)
+
+
+def cmd_models(args: argparse.Namespace) -> int:
+    policy = _policy(args)
+    if policy is None:
+        return EXIT_USAGE
+    if policy.models is None:
+        print(f"no model roles: {policy.source or 'no policy file'} has no [models] section (see docs/MODELS.md)",
+              file=sys.stderr)
+        return EXIT_INVALID
+    from .models.client import list_models
+    from .runtime.errors import CapabilityError
+
+    ok = True
+    servers: dict[tuple, list[str] | str] = {}
+    for role in policy.models.roles.values():
+        line = role.describe()
+        if args.check:  # asks for the model list; no model is loaded
+            key = (role.provider, role.url)
+            if key not in servers:
+                try:
+                    servers[key] = list_models(role, policy.models.allow_remote)
+                except CapabilityError as exc:
+                    servers[key] = f"{exc.type}: {exc.message}"
+            found = servers[key]
+            if isinstance(found, str):
+                line += f"\n    unreachable: {found}"
+                ok = False
+            elif role.model in found or (":" not in role.model and f"{role.model}:latest" in found):
+                line += "  [available]"
+            else:
+                hint = f" (ollama pull {role.model})" if role.provider == "ollama" else ""
+                line += f"  [missing{hint}]"
+                ok = False
+        print(line)
+    return EXIT_OK if ok else EXIT_INVALID
 
 
 def cmd_policy(args: argparse.Namespace) -> int:
@@ -747,6 +784,12 @@ def build_parser() -> argparse.ArgumentParser:
     replay_p.add_argument("--quiet", "-q", action="store_true")
     replay_p.add_argument("--store", metavar="URL", help=store_help)
     replay_p.set_defaults(func=cmd_replay)
+
+    models_p = sub.add_parser("models", help="show the model roles in the policy")
+    models_p.add_argument("--policy", metavar="FILE")
+    models_p.add_argument("--check", action="store_true",
+                          help="ask each server whether it has the model (loads nothing)")
+    models_p.set_defaults(func=cmd_models)
 
     policy_p = sub.add_parser("policy", help="show the policy `ael run` would use")
     policy_p.add_argument("--policy", metavar="FILE")

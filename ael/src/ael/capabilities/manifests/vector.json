@@ -1,0 +1,33 @@
+{
+  "manifest_version": 1,
+  "description": "Vector operations. Pure: no model, no I/O.",
+  "types": {
+    "Match": {
+      "index": "Int",
+      "score": "Float"
+    }
+  },
+  "capabilities": [
+    {
+      "name": "vector.rank",
+      "version": "1.0.0",
+      "description": "Rank vectors by cosine similarity to a query; returns indexes into `vectors`, best first.",
+      "input": {
+        "query": "List<Float>",
+        "vectors": "List<List<Float>>",
+        "top_k": {
+          "type": "Int",
+          "default": 5
+        },
+        "min_score": {
+          "type": "Float?",
+          "description": "drop matches below this similarity"
+        }
+      },
+      "output": "List<Match>",
+      "effect": "read",
+      "timeout": "30s",
+      "implementation": "ael.capabilities.impl.vector:rank"
+    }
+  ]
+}

@@ -7,7 +7,7 @@ and verified, and nothing runs that did not pass validation.
 
 ## Status
 
-This is v0.2, an early release. What exists:
+This is v0.3, an early release. What exists:
 
 - the lexer, parser, typed AST and diagnostics;
 - the type system;
@@ -18,11 +18,16 @@ This is v0.2, an early release. What exists:
   parallelism and fail-fast cancellation;
 - persistence: every run is stored (SQLite by default, Postgres optionally)
   with per-step checkpoints, so a failed or interrupted run can be resumed,
-  approvals can wait, and a finished run can be replayed without side effects.
+  approvals can wait, and a finished run can be replayed without side effects;
+- local models through capabilities (`llm.generate`, `llm.classify`,
+  `llm.embed`, `data.extract`, `vector.rank`), served by Ollama or an
+  OpenAI-compatible local server. Models are mapped to roles by the policy, and
+  only local or private servers are used by default. See
+  [MODELS.md](docs/MODELS.md).
 
 The commands are `ael check`, `ael ast`, `ael capabilities list|describe`,
 `ael builtins`, `ael compile`, `ael ir`, `ael plan`, `ael visualize`, `ael run`,
-`ael policy`, `ael runs`, `ael inspect`, `ael approve`, `ael resume` and
+`ael policy`, `ael models`, `ael runs`, `ael inspect`, `ael approve`, `ael resume` and
 `ael replay`.
 
 Real filesystem and document capabilities run under a trusted policy file
@@ -32,7 +37,6 @@ every call, and irreversible effects need approval. See
 
 **Not implemented yet:**
 
-- model-backed capabilities such as `data.extract`;
 - the planner;
 - model-backed agents.
 
@@ -54,6 +58,8 @@ cd examples   # has ael.toml: read data/, write out/
 ael run summarize_documents.ael -i directory=data/docs     # writes out/report.md
 ael run compare_sources.ael -i left=data/compare/left.txt -i right=data/compare/right.txt
 ael run triage_invoices.ael -i invoice=data/invoices/acme-2026-11.txt --mock mocks/data_extract.json
+ael run ask_documents.ael -i question="What is local-first?" --mock mocks/ask_documents.json
+ael models --check            # after adding [models] to ael.toml: then drop the --mock flags
 ael runs                                  # stored in .ael/runs.sqlite3
 ael inspect <run-id>                      # nodes, results, approvals
 ael replay <run-id>                       # re-run from checkpoints, calling nothing
@@ -100,3 +106,4 @@ workflow summarize_documents {
 - [IR.md](docs/IR.md): the compiled form the runtime executes.
 - [RUNTIME_SPEC.md](docs/RUNTIME_SPEC.md): scheduling, states, retries, verification, errors, bindings, persistence, resume and replay.
 - [SECURITY.md](docs/SECURITY.md): trust boundaries, policy, permissions and approvals.
+- [MODELS.md](docs/MODELS.md): model roles, what is sent to the server, structured output, errors.

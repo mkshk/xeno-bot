@@ -186,7 +186,9 @@ class Parser:
             self.expect(T.COLON, "':' after field name", hint="fields are written `name: Type`")
             ftype = self.type_expr()
             default = self.expression() if self.accept(T.EQ) else None
-            fields.append(A.FieldDecl(ftok.text, ftype, default, span=self.span(ftok)))
+            # an optional description, shown to models that fill the schema: `total: Float "amount due"`
+            description = self.string_value("a field description") if self.check(T.STRING) else None
+            fields.append(A.FieldDecl(ftok.text, ftype, default, description, span=self.span(ftok)))
 
         span = self.block(item, f"schema '{name}'")
         return A.SchemaDecl(name, fields, self.span(kw).to(span))

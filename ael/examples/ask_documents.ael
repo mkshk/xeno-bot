@@ -1,0 +1,55 @@
+// Retrieval with local models: embed documents and a question, pick the closest
+// document, classify the question and answer from that document.
+// Needs a [models] section in ael.toml (roles `default` and `embed`), or run it
+// with --mock mocks/ask_documents.json.
+workflow ask_documents {
+  description: "Answer a question from the closest document in a directory"
+
+  input {
+    question: String
+    directory: Path = "data/docs"
+  }
+
+  permissions { filesystem.read: [input.directory] }
+
+  step files {
+    use filesystem.scan
+    path: input.directory
+    verify { expect len(files) > 0, "no documents in ${input.directory}" }
+  }
+
+  for each file in files limit 50 parallel 4 {
+    step doc { use document.extract_text  path: file.path }
+  }
+
+  step doc_vecs { use llm.embed  texts: doc.content }
+  step question_vec { use llm.embed  texts: [input.question] }
+
+  step best {
+    use vector.rank
+    query: question_vec.vectors[0]
+    vectors: doc_vecs.vectors
+    top_k: 1
+    verify { expect len(best) == 1, "no document matched" }
+  }
+
+  step kind {
+    use llm.classify
+    text: input.question
+    labels: ["how-to", "concept", "other"]
+  }
+
+  step answer {
+    use llm.generate
+    system: "Answer in one or two sentences, using only the context. Say so if the context does not answer it."
+    prompt: "Context:\n${doc[best[0].index].content}\n\nQuestion: ${input.question}"
+    max_tokens: 200
+    retry: 2
+  }
+
+  output {
+    source = files[best[0].index].path
+    kind = kind.label
+    answer = answer.text
+  }
+}

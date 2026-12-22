@@ -6,9 +6,9 @@ compiler knows capabilities only through these files: nothing in it names a
 specific one.
 
 > Status: contracts, manifests, the registry, the static checks and the run-time
-> checks are implemented. Every built-in contract has a real implementation except
-> the model-backed `data.extract`, which arrives in PR 7; until then, use a mock
-> for it (see RUNTIME_SPEC.md).
+> checks are implemented. Every built-in contract has a real implementation. The
+> model-backed ones (`llm.*`, `data.extract`) need a `[models]` section in the
+> policy (see MODELS.md), or a mock.
 
 ## Where manifests come from
 
@@ -116,7 +116,16 @@ not known until then. See SECURITY.md.
 | `data.hash` | read | none |
 | `data.parse_json` | read | none |
 | `data.to_json` | read | none |
-| `data.extract` | read, resource `gpu` | none |
+| `data.extract` | read, resource `gpu` | none (models come from the policy's `[models]`) |
+| `llm.generate` | read, resource `gpu` | none (as above) |
+| `llm.classify` | read, resource `gpu` | none (as above) |
+| `llm.embed` | read, resource `gpu` | none (as above) |
+| `vector.rank` | read | none |
+
+Model-backed capabilities need no permission scope: they read nothing and
+write nothing outside the run. What gates them is the policy's `[models]`
+section. Without it they cannot run, and only the models it names, on local or
+private servers, can be used. See MODELS.md.
 
 ## Planned: MCP bridge (PR 11)
 

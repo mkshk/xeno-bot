@@ -67,9 +67,30 @@ class Evaluator:
         if "concat" in e:
             return "".join(_to_str(self.eval(p, scope)) for p in e["concat"])
         if "schema" in e:
-            name = e["schema"]
-            return {"name": name, "fields": self.types.get(name, {}).get("fields", {})}
+            return self.schema_value(e["schema"])
         raise EvaluationError(f"unknown expression {sorted(e)}")
+
+    def schema_value(self, name: str) -> dict:
+        """A schema passed as an argument: its fields, defaults, descriptions and the records it refers to."""
+        def entry(n: str) -> dict:
+            raw = self.types.get(n, {})
+            out = {"fields": raw.get("fields", {})}
+            if raw.get("defaults"):
+                out["defaults"] = {k: self.eval(v, {}) for k, v in raw["defaults"].items()}
+            if raw.get("descriptions"):
+                out["descriptions"] = raw["descriptions"]
+            return out
+
+        refs: dict[str, dict] = {}
+        pending = [name]
+        while pending:
+            current = pending.pop()
+            for t in entry(current)["fields"].values():
+                for ref in _records_in(t):
+                    if ref not in refs and ref != name:
+                        refs[ref] = entry(ref)
+                        pending.append(ref)
+        return {"name": name, **entry(name), "types": dict(sorted(refs.items()))}
 
     @staticmethod
     def index(base: Any, at: Any) -> Any:
@@ -146,3 +167,18 @@ def _errors(outcome: Any) -> list[dict]:
             out.extend(_errors(o))
         return out
     return [outcome["error"]] if outcome.get("error") else []
+
+
+def _records_in(t: Any) -> list[str]:
+    """Names of the records an IR type refers to."""
+    if isinstance(t, str):
+        return []
+    if "record" in t:
+        return [t["record"]]
+    if "optional" in t:
+        return _records_in(t["optional"])
+    if "list" in t:
+        return _records_in(t["list"])
+    if "map" in t:
+        return _records_in(t["map"][1])
+    return [r for ft in t.get("fields", {}).values() for r in _records_in(ft)]

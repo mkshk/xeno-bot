@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import tomllib
 from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 from .lexer import T, tokenize
@@ -54,6 +55,7 @@ class Policy:
     timeout_ms: int | None = None
     resources: dict[str, int] = field(default_factory=lambda: {"gpu": 1})
     source: str | None = None
+    models: Any = None  # ael.models.ModelConfig, from [models]; None: no model can be called
 
     @classmethod
     def deny_all(cls) -> "Policy":
@@ -85,7 +87,7 @@ class Policy:
     @classmethod
     def from_dict(cls, data: dict, base: str, source: str | None = None) -> "Policy":
         where = source or "policy"
-        unknown = set(data) - {"permissions", "approvals", "limits", "resources"}
+        unknown = set(data) - {"permissions", "approvals", "limits", "resources", "models"}
         if unknown:
             raise PolicyError(f"{where}: unknown sections {', '.join(sorted(unknown))}")
         raw = data.get("permissions", {})
@@ -126,6 +128,20 @@ class Policy:
             if not isinstance(count, int) or isinstance(count, bool) or count < 1:
                 raise PolicyError(f"{where}: resources.{name} must be a positive whole number")
         policy.resources = {"gpu": 1, **resources}
+
+        if "models" in data:
+            from .models.config import ModelConfig, ModelConfigError
+
+            def duration(text, at):
+                try:
+                    return _duration(text, at)
+                except PolicyError:
+                    return None
+
+            try:
+                policy.models = ModelConfig.from_dict(data["models"], where, duration)
+            except ModelConfigError as exc:
+                raise PolicyError(str(exc)) from None
         return policy
 
     def needs_approval(self, capability: str, effect: str) -> bool:
@@ -138,6 +154,11 @@ class Policy:
         lines.append(f"  approval required for effects: {', '.join(sorted(self.approval_effects)) or 'none'}")
         if self.approval_capabilities:
             lines.append(f"  approval required for: {', '.join(sorted(self.approval_capabilities))}")
+        if self.models is None:
+            lines.append("  models: none configured (llm.* and data.extract cannot run)")
+        else:
+            lines.append("  model roles:")
+            lines.extend(f"    {line}" for line in self.models.describe())
         return "\n".join(lines)
 
 

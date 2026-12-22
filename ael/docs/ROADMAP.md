@@ -11,8 +11,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | done (#7) |
 | 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | done (#8) |
 | 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | done (#9): v0.1 |
-| 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | **this PR: v0.2** |
-| 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector index | planned |
+| 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | done (#10): v0.2 |
+| 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector ranking | **this PR: v0.3** |
 | 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-AST fallback and an eval set | planned |
 | 9 | Agents: deterministic and model-backed, sub-workflows, budgets, permission intersection | planned |
 | 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | planned |
@@ -56,7 +56,23 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 6 scope (this PR): v0.2
+## PR 7 scope (this PR): v0.3
+
+- `src/ael/models/`:
+  - model roles from the policy's `[models]` section;
+  - a standard-library client for Ollama and for OpenAI-compatible local servers;
+  - IR type → JSON Schema conversion, and fitting replies back to the type;
+  - a local-only rule (public addresses refused unless `allow_remote`).
+- Capabilities: `llm.generate`, `llm.classify`, `llm.embed`, a real `data.extract`, and the pure `vector.rank`. All use greedy decoding with a fixed seed, and reasoning is opt-in. Structured output is constrained by the server and validated again. Input that is too long is refused rather than truncated.
+- Language: schema fields can carry a description (`total: Float "amount due"`). Schema defaults and descriptions are kept in the IR.
+- CLI: `ael models [--check]`; `ael policy` shows the roles.
+- Example: `examples/ask_documents.ael`, retrieval with local models.
+- Docs: MODELS.md.
+- Tests: a fake Ollama / OpenAI server covering requests, errors, schemas, the GPU limit and the examples. The examples were also run against real local models.
+
+Out of scope: a persistent vector index (embeddings are recorded per run; ranking is in memory), streaming, and model-backed agents (PR 9).
+
+## PR 6 scope: v0.2
 
 - `src/ael/store/`: the run store. One SQL schema (runs, nodes, events, approvals) for SQLite (standard library, WAL) and Postgres (optional `psycopg`, own schema). Selected by URL: `--store`, `$AEL_STORE`, default `sqlite:///.ael/runs.sqlite3`.
 - Runtime:

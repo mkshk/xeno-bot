@@ -22,8 +22,17 @@
 A file holds any number of `workflow`, `schema` and `agent` declarations.
 
 ```ael
-schema Invoice { vendor: String  total: Float  currency: String = "USD" }
+schema Invoice {
+  vendor: String "the company that issued the invoice"
+  total: Float "amount due, in the invoice currency"
+  currency: String = "USD"
+}
 ```
+
+A field is `name: Type`, optionally `= default`, optionally followed by a
+plain string that describes it. Descriptions and defaults are kept in the IR;
+`data.extract` shows them to the model, and fills in defaults for fields the
+model leaves out.
 
 ## Types
 

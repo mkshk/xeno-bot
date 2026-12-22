@@ -4,7 +4,7 @@ The runtime executes an `ael-ir/1` document (see IR.md). It never sees source
 code. It does exactly what the compiled graph says, and every failure ends up as
 a typed error record.
 
-> **Implemented (PR 4 to PR 6):**
+> **Implemented (PR 4 to PR 7):**
 > - scheduling, node states, retries with backoff, timeouts and verification;
 > - `if`, bounded `for each` and `parallel`, with fail-fast cancellation;
 > - result types checked against capability contracts;
@@ -13,10 +13,11 @@ a typed error record.
 > - the policy file, permission narrowing, checks on actual argument values, and approvals (see SECURITY.md);
 > - real `filesystem.*` and `document.extract_text` capabilities;
 > - persistence: a run store (SQLite, or Postgres with `ael[postgres]`), per-node checkpoints, approvals
->   that wait in the store, `ael runs / inspect / approve / resume / replay`.
+>   that wait in the store, `ael runs / inspect / approve / resume / replay`;
+> - local model capabilities (`llm.*`, `data.extract`, `vector.rank`), with roles from the policy (see MODELS.md).
 >
 > **Not yet:**
-> - model-backed capabilities (PR 7) and agents (PR 9).
+> - model-backed agents (PR 9).
 
 ```bash
 cd examples
@@ -125,6 +126,7 @@ The `ctx` argument carries:
 - `log(message)`, which writes to the event stream;
 - `idempotency_key`, `RUN:NODE:HASH`: the same for every attempt and every resume of the same call with the same arguments. Pass it to external services that de-duplicate requests;
 - the effective `permissions`, `workdir` and `limits`;
+- `models`, the policy's model roles (`None` without a `[models]` section);
 - `resolve(path)`, which turns a relative path absolute;
 - `allowed(scope, path)` and `require(scope, path)`, for re-checking extra resources.
 

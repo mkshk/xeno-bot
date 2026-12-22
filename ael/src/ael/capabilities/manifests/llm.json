@@ -1,0 +1,105 @@
+{
+  "manifest_version": 1,
+  "description": "Local language models, by role. The policy's [models] section decides which model serves each role; only local or private servers unless it allows remote ones.",
+  "types": {
+    "Generation": {
+      "text": "String",
+      "model": "String",
+      "input_tokens": "Int",
+      "output_tokens": "Int",
+      "finished": "Bool"
+    },
+    "Classification": {
+      "label": "String",
+      "model": "String"
+    },
+    "Embeddings": {
+      "vectors": "List<List<Float>>",
+      "model": "String",
+      "dimensions": "Int"
+    }
+  },
+  "capabilities": [
+    {
+      "name": "llm.generate",
+      "version": "1.0.0",
+      "description": "Generate text from a prompt with a local model. Greedy decoding with a fixed seed by default.",
+      "input": {
+        "prompt": "String",
+        "system": {
+          "type": "String?",
+          "description": "system prompt"
+        },
+        "role": {
+          "type": "String",
+          "default": "default",
+          "description": "model role from the policy's [models.roles] (default \"default\")"
+        },
+        "max_tokens": {
+          "type": "Int",
+          "default": 1024
+        },
+        "temperature": {
+          "type": "Float",
+          "default": 0.0
+        },
+        "think": {
+          "type": "Bool?",
+          "description": "reasoning mode, for models that have one; null uses the role's `think`, which defaults to off"
+        }
+      },
+      "output": "Generation",
+      "effect": "read",
+      "timeout": "300s",
+      "resources": [
+        "gpu"
+      ],
+      "implementation": "ael.capabilities.impl.llm:generate"
+    },
+    {
+      "name": "llm.classify",
+      "version": "1.0.0",
+      "description": "Pick one label for a text. The model is constrained to the labels.",
+      "input": {
+        "text": "String",
+        "labels": "List<String>",
+        "instructions": {
+          "type": "String?",
+          "description": "what the labels mean"
+        },
+        "role": {
+          "type": "String",
+          "default": "default",
+          "description": "model role from the policy's [models.roles] (default \"default\")"
+        }
+      },
+      "output": "Classification",
+      "effect": "read",
+      "timeout": "120s",
+      "resources": [
+        "gpu"
+      ],
+      "implementation": "ael.capabilities.impl.llm:classify"
+    },
+    {
+      "name": "llm.embed",
+      "version": "1.0.0",
+      "description": "Embedding vectors for texts, in order.",
+      "input": {
+        "texts": "List<String>",
+        "role": {
+          "type": "String",
+          "default": "embed",
+          "description": "model role from the policy's [models.roles] (default \"embed\")"
+        }
+      },
+      "output": "Embeddings",
+      "effect": "read",
+      "timeout": "120s",
+      "resources": [
+        "gpu"
+      ],
+      "implementation": "ael.capabilities.impl.llm:embed"
+    }
+  ]
+}

@@ -44,6 +44,7 @@ class CallContext:
     # stable across retries and resumes of the same call with the same arguments: pass it to external
     # services that de-duplicate requests
     idempotency_key: str = ""
+    models: Any = None  # ael.models.ModelConfig from the policy; None when no models are configured
 
     def log(self, message: str, **data: Any) -> None:
         self.emit("capability_log", {"node": self.node, "message": message, **data})

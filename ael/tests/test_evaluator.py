@@ -50,7 +50,17 @@ def test_outcomes():
 
 
 def test_schema_values():
-    assert ev({"schema": "File"}) == {"name": "File", "fields": {"path": "Path", "size": "Int"}}
+    assert ev({"schema": "File"}) == {"name": "File", "fields": {"path": "Path", "size": "Int"}, "types": {}}
+
+
+def test_schema_values_carry_defaults_descriptions_and_referenced_records():
+    types = {"Order": {"fields": {"id": "Int", "lines": {"list": {"record": "Line"}}, "cur": "String"},
+                       "defaults": {"cur": {"lit": "EUR"}}, "descriptions": {"id": "order number"}},
+             "Line": {"fields": {"sku": "String", "item": {"optional": {"record": "Item"}}}},
+             "Item": {"fields": {"name": "String"}}}
+    value = Evaluator(types).eval({"schema": "Order"}, {})
+    assert value["defaults"] == {"cur": "EUR"} and value["descriptions"] == {"id": "order number"}
+    assert sorted(value["types"]) == ["Item", "Line"]
 
 
 def test_conforms():

@@ -1,0 +1,6 @@
+{
+  "llm.embed": {"result": {"vectors": [[1.0, 0.0], [0.0, 1.0], [0.6, 0.8]], "model": "mock", "dimensions": 2}},
+  "llm.classify": {"result": {"label": "concept", "model": "mock"}},
+  "llm.generate": {"result": {"text": "Because the data never leaves your machine.", "model": "mock",
+                              "input_tokens": 40, "output_tokens": 9, "finished": true}}
+}

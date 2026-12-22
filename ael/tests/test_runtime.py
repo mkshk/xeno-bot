@@ -57,19 +57,27 @@ def states(result):
     ("summarize_documents", {"directory": "/docs"}),
     ("triage_invoices", {"invoice": "/in/inv.pdf"}),
     ("compare_sources", {"left": "/data/left.txt", "right": "/data/right.txt"}),
+    ("ask_documents", {"question": "why local?", "directory": "/docs"}),
 ])
 def test_examples_run_with_mocks(name, inputs):
     src = (ROOT / "examples" / f"{name}.ael").read_text()
     mocks = json.loads((ROOT / "examples" / "mocks" / f"{name}.json").read_text())
+    if name == "ask_documents":  # its mock file covers only the models; files come from the summarize mocks
+        mocks = {**json.loads((ROOT / "examples" / "mocks" / "summarize_documents.json").read_text()), **mocks}
     r = run(src, mocks, inputs)
     assert r.ok, r.error
     assert {"summarize_documents": {"report": "out/report.md", "count": 2},
             "triage_invoices": {"needs_review": True},
-            "compare_sources": {"same": True}}[name] == r.outputs
+            "compare_sources": {"same": True},
+            "ask_documents": {"source": "/docs/a.txt", "kind": "concept",
+                              "answer": "Because the data never leaves your machine."}}[name] == r.outputs
 
 
 def test_missing_implementation_refuses_to_start():
-    r = run("schema S { v: Int } " + wf('step s { use data.extract text: "x" schema: S } output { o = s.v }', head=""))
+    if REG.resolve("demo.unbound") is None:  # every built-in capability has an implementation
+        REG.add_manifest({"manifest_version": 1, "capabilities": [
+            {"name": "demo.unbound", "version": "1.0.0", "input": {"x": "String"}, "output": "Int"}]}, "test")
+    r = run(wf('step s { use demo.unbound x: "x" } output { o = s }', head=""))
     assert r.status == "failed" and r.error["type"] == "ImplementationMissing"
     assert not any(e["event"] == "node_started" for e in r.events)
 

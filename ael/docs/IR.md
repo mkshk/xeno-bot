@@ -24,7 +24,9 @@ ael visualize summarize.json > summarize.mmd
   "workflows": { "<name>": Workflow },
   "agents":    { "<name>": Agent },            // module-level agents
   "schemas":   ["Invoice"],                   // names of schema types (defined in "types")
-  "types":     { "File": {"fields": {"path": "Path", "size": "Int"}} },
+  "types":     { "File": {"fields": {"path": "Path", "size": "Int"}},
+                 "Invoice": {"fields": {…}, "defaults": {"currency": {"lit": "USD"}},   // schemas only, optional
+                             "descriptions": {"total": "amount due"}} },
   "capabilities": { "filesystem.scan@1.0.0": Contract }   // every contract used, pinned
 }
 ```
@@ -137,6 +139,12 @@ Types are written as follows:
 - `{"list": T}`, `{"map": [K, V]}` and `{"optional": T}`;
 - named records as `{"record": "File"}`, defined in `types`;
 - anonymous records as `{"fields": {…}}`.
+
+An entry for a declared schema may also carry `defaults`, which maps a field to
+an expression evaluated with an empty scope, and `descriptions`, which maps a
+field to text. A runtime that ignores them still runs the document. A schema
+argument evaluates to `{"name", "fields", "defaults", "descriptions", "types"}`,
+where `types` holds the records the schema refers to.
 
 ## Validation
 

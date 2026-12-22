@@ -76,6 +76,7 @@ Specified in [RUNTIME_SPEC.md](RUNTIME_SPEC.md). In short:
 - **Checkpoints:** every node transition and event is written to the store as it happens. Each step's checkpoint carries a hash of its arguments and its result.
 - **Resume** re-executes the stored IR deterministically and reuses every checkpoint whose arguments match. That is the event-history approach of durable-execution engines, applied per node. An interrupted node with a non-idempotent effect waits for approval instead of running again.
 - **Replay** serves every result from checkpoints and calls nothing, which checks that a recording is complete and the workflow deterministic.
+- **Models** are capabilities like any other (`ael.models`, `ael.capabilities.impl.llm`). Their results are recorded, which is what keeps execution deterministic while reasoning stays in the models: a resumed or replayed run reuses what a model said, and never asks again.
 
 The store is an interface (`ael.store.Store`) with one SQL implementation for SQLite and Postgres. The runtime only calls it; it never queries the store to decide what a workflow may do, apart from approvals already given for identical arguments.
 
