@@ -1,9 +1,8 @@
 # AEL language specification (draft)
 
-> Implemented and enforced by `ael check`: the syntax, name resolution, types,
-> capability contracts and static permission checks. Not implemented yet: running
-> programs. Sections marked *(planned)* describe run-time behaviour (evaluation
-> order, retries, verification at run time) that arrives with the runtime (PR 4+).
+> Implemented: the syntax, name resolution, types, capability contracts and
+> static permission checks (`ael check`), plus execution (`ael run`, see
+> RUNTIME_SPEC.md). Sections marked *(planned)* name the PR that adds them.
 
 ## Lexical structure
 
@@ -161,7 +160,7 @@ verify consistent { expect len(digests) == 2 }
 
 A standalone verification node. Each `expect` must be `Bool`. A `check` must use a
 read-only capability (E0217), and inside its `expect`, `result` is that capability's
-output. *(planned)* If verification fails, the workflow fails.
+output. If verification fails, the workflow fails.
 
 ## Agents
 
@@ -194,7 +193,7 @@ An agent is invoked with `use agent.reviewer`, and a sub-workflow with
   - `max_iterations` must be between 1 and 50 (E0232);
   - the budget keys are `tokens`, `tool_calls` and `model_calls` (E0233);
   - an agent's own permissions must cover its tools.
-- *(planned: PR 9)* Running agents.
+- Running: deterministic agents (`workflow:`) run their workflow. *(planned: PR 9)* Model-backed agents.
 
 ## Permissions (static checks)
 

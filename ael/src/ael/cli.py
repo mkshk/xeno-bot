@@ -8,7 +8,7 @@ Implemented now:  ael check FILE                 names, types, capabilities, per
                   ael ir FILE                    the IR on stdout
                   ael plan FILE|IR.json          the execution plan: stages, effects, permissions
                   ael visualize FILE|IR.json     a Mermaid flowchart
-`ael run` arrives with the runtime; see docs/ROADMAP.md.
+                  ael run FILE|IR.json           execute a workflow (with --mock for unimplemented capabilities)
 """
 from __future__ import annotations
 
@@ -153,6 +153,112 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _pick_workflow(doc: dict, wanted: str | None) -> str | None:
+    names = list(doc["workflows"])
+    if wanted:
+        if wanted in names:
+            return wanted
+        print(f"ael: no workflow named {wanted!r}; this file has: {', '.join(names)}", file=sys.stderr)
+        return None
+    if len(names) == 1:
+        return names[0]
+    print(f"ael: this file has several workflows ({', '.join(names)}); choose one with --workflow", file=sys.stderr)
+    return None
+
+
+def _gather_inputs(args: argparse.Namespace, wf: dict) -> dict | None:
+    from .runtime.values import coerce_text
+
+    inputs: dict = {}
+    if args.inputs:
+        try:
+            loaded = json.loads(Path(args.inputs).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"ael: cannot read inputs from {args.inputs}: {exc}", file=sys.stderr)
+            return None
+        if not isinstance(loaded, dict):
+            print(f"ael: {args.inputs} must hold a JSON object of inputs", file=sys.stderr)
+            return None
+        inputs.update(loaded)
+    for item in args.input or []:
+        key, sep, text = item.partition("=")
+        if not sep:
+            print(f"ael: --input expects name=value, got {item!r}", file=sys.stderr)
+            return None
+        spec = wf["inputs"].get(key)
+        if spec is None:
+            print(f"ael: workflow {wf['name']} has no input {key!r}; it takes: {', '.join(wf['inputs']) or 'none'}",
+                  file=sys.stderr)
+            return None
+        try:
+            inputs[key] = coerce_text(text, spec["type"])
+        except ValueError as exc:
+            print(f"ael: input {key}: {exc}", file=sys.stderr)
+            return None
+    return inputs
+
+
+def _progress(event: dict) -> None:
+    kind, node = event["event"], event.get("node", "")
+    t = f"{event['t_ms']:>8.1f}ms"
+    if kind == "node_started" and event.get("kind") == "step":
+        print(f"{t}  start  {node}  ({event.get('call')})", file=sys.stderr)
+    elif kind == "node_succeeded":
+        leaf = node.rsplit("/", 1)[-1]
+        if event.get("duration_ms") is not None and "#" not in leaf:
+            print(f"{t}  ok     {node}  {event['duration_ms']} ms", file=sys.stderr)
+    elif kind == "node_retry":
+        err = event["error"]
+        print(f"{t}  retry  {node}  attempt {event['attempt']} failed ({err['type']}: {err['message']}); "
+              f"waiting {event['delay_ms']} ms", file=sys.stderr)
+    elif kind == "node_failed":
+        err = event["error"]
+        tail = "  (continuing: on_failure: continue)" if event.get("continued") else ""
+        print(f"{t}  FAIL   {node}  {err['type']}: {err['message']}{tail}", file=sys.stderr)
+    elif kind == "node_skipped" and "/" not in node:
+        print(f"{t}  skip   {node}", file=sys.stderr)
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    import asyncio
+
+    from .runtime import BindingError, Bindings, MockProvider, RunOptions, Runtime
+
+    doc = _compile(args)
+    if doc is None:
+        return EXIT_INVALID
+    name = _pick_workflow(doc, args.workflow)
+    if name is None:
+        return EXIT_USAGE
+    inputs = _gather_inputs(args, doc["workflows"][name])
+    if inputs is None:
+        return EXIT_USAGE
+    bindings = Bindings()
+    try:
+        bindings.bind_contracts(doc["capabilities"])
+        for mock_path in args.mock or []:
+            MockProvider(json.loads(Path(mock_path).read_text(encoding="utf-8"))).bind_into(bindings)
+    except (OSError, json.JSONDecodeError, BindingError) as exc:
+        print(f"ael: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    quiet = args.quiet or args.json
+    options = RunOptions(max_workers=args.max_workers, timeout_ms=args.timeout_ms,
+                         on_event=None if quiet else _progress)
+    result = asyncio.run(Runtime(doc, bindings, options).run(name, inputs))
+    if args.json:
+        print(json.dumps(result.to_dict(), indent=2, default=str))
+    elif result.ok:
+        print(json.dumps(result.outputs, indent=2, ensure_ascii=False, default=str))
+    if not result.ok and not args.json:
+        err = result.error or {}
+        where = f" at {err['step']}" if err.get("step") else ""
+        print(f"ael: run {result.status}{where}: {err.get('type')}: {err.get('message')}", file=sys.stderr)
+        if err.get("type") == "ImplementationMissing":
+            print("  real filesystem and document capabilities arrive in PR 5; until then pass --mock FILE "
+                  "(see examples/mocks/)", file=sys.stderr)
+    return {"succeeded": EXIT_OK, "cancelled": 130}.get(result.status, EXIT_INVALID)
+
+
 def cmd_capabilities(args: argparse.Namespace) -> int:
     registry = _registry(args)
     if registry is None:
@@ -258,6 +364,19 @@ def build_parser() -> argparse.ArgumentParser:
         if name in ("plan", "visualize"):
             p_cmd.add_argument("--workflow", help="which workflow, when the file has several")
         p_cmd.set_defaults(func=func)
+
+    run_p = sub.add_parser("run", help="execute a workflow")
+    run_p.add_argument("file", help="a .ael file or a compiled IR .json file")
+    run_p.add_argument("--workflow", help="which workflow, when the file has several")
+    run_p.add_argument("--input", "-i", action="append", metavar="NAME=VALUE", help="an input (repeatable)")
+    run_p.add_argument("--inputs", metavar="FILE", help="a JSON object of inputs")
+    run_p.add_argument("--mock", action="append", metavar="FILE", help="mock capability results (repeatable)")
+    run_p.add_argument("--manifest", action="append", metavar="PATH")
+    run_p.add_argument("--max-workers", type=int, default=4, help="concurrent capability calls (default 4)")
+    run_p.add_argument("--timeout-ms", type=int, default=None, help="time limit for the whole run")
+    run_p.add_argument("--json", action="store_true", help="print the full run record as JSON")
+    run_p.add_argument("--quiet", "-q", action="store_true", help="no progress output")
+    run_p.set_defaults(func=cmd_run)
 
     ast = sub.add_parser("ast", help="print the parsed AST as JSON")
     ast.add_argument("file", help="path to a .ael file, or - for stdin")

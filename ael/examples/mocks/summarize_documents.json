@@ -1,0 +1,9 @@
+{
+  "filesystem.scan": {"result": [
+    {"path": "/docs/a.txt", "name": "a.txt", "extension": "txt", "size": 120, "modified": "2026-12-01T10:00:00Z"},
+    {"path": "/docs/b.txt", "name": "b.txt", "extension": "txt", "size": 340, "modified": "2026-12-02T10:00:00Z"}
+  ]},
+  "document.extract_text": {"result": {"path": "{{path}}", "content": "Text of {{path}}", "pages": 1, "format": "txt"}},
+  "filesystem.write": {"result": {"path": "{{path}}", "bytes": 64, "created": true}},
+  "filesystem.exists": {"result": true}
+}

@@ -1,0 +1,5 @@
+{
+  "document.extract_text": {"result": {"path": "{{path}}", "content": "ACME Corp invoice. Total: 1450.00 USD", "pages": 1, "format": "pdf"}},
+  "data.extract": {"result": {"vendor": "ACME", "total": 1450.0, "currency": "USD"}},
+  "filesystem.copy": {"result": {"path": "{{to}}", "bytes": 2048, "created": true}}
+}

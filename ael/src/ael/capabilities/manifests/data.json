@@ -8,29 +8,43 @@
       "description": "Hash each string.",
       "input": {
         "values": "List<String>",
-        "algorithm": {"type": "String", "default": "sha256"}
+        "algorithm": {
+          "type": "String",
+          "default": "sha256"
+        }
       },
       "output": "List<String>",
       "effect": "read",
-      "timeout": "10s"
+      "timeout": "10s",
+      "implementation": "ael.capabilities.impl.data:hash"
     },
     {
       "name": "data.parse_json",
       "version": "1.0.0",
       "description": "Parse JSON text.",
-      "input": {"text": "String"},
+      "input": {
+        "text": "String"
+      },
       "output": "Any",
       "effect": "read",
-      "timeout": "10s"
+      "timeout": "10s",
+      "implementation": "ael.capabilities.impl.data:parse_json"
     },
     {
       "name": "data.to_json",
       "version": "1.0.0",
       "description": "Serialise a value as JSON text.",
-      "input": {"value": "Any", "indent": {"type": "Int", "default": 2}},
+      "input": {
+        "value": "Any",
+        "indent": {
+          "type": "Int",
+          "default": 2
+        }
+      },
       "output": "String",
       "effect": "read",
-      "timeout": "10s"
+      "timeout": "10s",
+      "implementation": "ael.capabilities.impl.data:to_json"
     },
     {
       "name": "data.extract",
@@ -39,13 +53,20 @@
       "input": {
         "text": "String",
         "schema": "Schema",
-        "instructions": {"type": "String?", "description": "Extra guidance for the model"}
+        "instructions": {
+          "type": "String?",
+          "description": "Extra guidance for the model"
+        }
       },
-      "output": {"from_arg": "schema"},
+      "output": {
+        "from_arg": "schema"
+      },
       "effect": "read",
       "idempotent": true,
       "timeout": "120s",
-      "resources": ["gpu"]
+      "resources": [
+        "gpu"
+      ]
     }
   ]
 }

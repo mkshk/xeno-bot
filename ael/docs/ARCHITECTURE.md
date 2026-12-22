@@ -1,7 +1,7 @@
 # AEL architecture
 
-> Status: the front end, the type system, the capability registry, the checker
-> and lowering to IR are implemented. Every other component below is the **design** for later PRs (see
+> Status: the front end, the type system, the capability registry, the checker,
+> lowering to IR and the runtime core are implemented. Every other component below is the **design** for later PRs (see
 > ROADMAP.md) and does not exist yet.
 
 ```
@@ -24,7 +24,7 @@
 | Checking | `ael.checker` | AST + registry → `CheckResult` (types, resolved contracts, regions) + diagnostics | implemented |
 | Lowering | `ael.ir` | `CheckResult` → IR document (`ael-ir/1` JSON), validated | implemented |
 | Views | `ael.plan` | IR → execution plan text, Mermaid flowchart | implemented |
-| Running | `ael.runtime` | IR + inputs + policy → run record | PR 4 |
+| Running | `ael.runtime` | IR + inputs + bindings → run record (policy in PR 5) | implemented |
 | Persisting | `ael.store` | run events ↔ SQLite / Postgres | PR 6 |
 | Planning | `ael.planner` | natural language → source (repaired until it checks) | PR 8 |
 
@@ -67,7 +67,9 @@ The document pins the exact capability contracts and argument defaults, so it
 can be audited and replayed without the source or the manifests. The full
 format is in [IR.md](IR.md).
 
-## Planned runtime (PR 4–6)
+## Runtime (PR 4; persistence in PR 6)
+
+The implemented behaviour is specified in [RUNTIME_SPEC.md](RUNTIME_SPEC.md). The design still to come:
 
 - **Node states:** PENDING, READY, RUNNING, SUCCEEDED, FAILED, SKIPPED, CANCELLED, WAITING_FOR_APPROVAL.
 - **Scheduling:** a node becomes READY when all its edges are satisfied. Read-only nodes run concurrently, up to a worker limit. A resource semaphore (`gpu=1`) serialises model calls.

@@ -602,6 +602,10 @@ class Checker:
                              hint=did_you_mean(name, list(self.local_agents) + list(self.module_agents)))
                 else:
                     params, result = agent.inputs, agent.output
+                    delegate = self.result.workflows.get(agent.decl.workflow or "")
+                    if delegate is not None:  # a deterministic agent has its workflow's signature
+                        params = agent.inputs or delegate.inputs
+                        result = agent.output if agent.decl.output is not None else delegate.output_type
                     effect, reqs = self.agent_requirements(agent)
                     idempotent, known = effect == "read", True
         elif cap is not None:

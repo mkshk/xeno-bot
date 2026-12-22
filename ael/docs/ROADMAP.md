@@ -8,8 +8,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 |----|-------|--------|
 | 1 | Design docs, lexer, parser, typed AST, diagnostics, `ael check` (syntax only), `ael ast` | done (#4) |
 | 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | done (#6) |
-| 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | **this PR** |
-| 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | planned |
+| 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | done (#7) |
+| 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | **this PR** |
 | 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | planned. **v0.1 acceptance criteria met here** |
 | 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | planned |
 | 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector index | planned |
@@ -56,7 +56,28 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 3 scope (this PR)
+## PR 4 scope (this PR)
+
+- `src/ael/runtime/`:
+  - an asyncio scheduler over the IR graphs, with worker and resource limits (`gpu` = 1);
+  - node states and fail-fast cancellation;
+  - retries with deterministic backoff, timeouts, verification (`expect` and `check`) and enforcement of contract result types;
+  - `if`, bounded `for each` (ordered results, `parallel N`) and `parallel`;
+  - sub-workflows and deterministic agents;
+  - input validation, a run timeout, an event stream and a run record.
+- Bindings: manifest `implementation` fields (allow-listed module prefixes), a `MockProvider` (fixed results, sequences, errors, cases, delays, `{{arg}}` templates) and Python `bind()`.
+- Real implementations of the pure capabilities `data.hash`, `data.parse_json` and `data.to_json`.
+- `ael run` with inputs (`-i`, `--inputs`), mocks, progress output, `--json`, and exit codes 0, 1, 2 and 130.
+- The three examples run end to end with the mock files in `examples/mocks/`.
+
+Out of scope for PR 4:
+
+- permission enforcement on values, and approvals (PR 5);
+- real filesystem and document capabilities (PR 5);
+- persistence (PR 6);
+- model-backed capabilities and agents (PR 7 and PR 9).
+
+## PR 3 scope
 
 - `src/ael/ir.py`: lowers a checked module to `ael-ir/1` (see IR.md). It covers:
   - graphs with region nodes;

@@ -1,0 +1,6 @@
+{
+  "filesystem.read": {"by": "path", "cases": {
+    "/data/left.txt": {"result": {"path": "{{path}}", "content": "hello", "size": 5}},
+    "*": {"result": {"path": "{{path}}", "content": "hello", "size": 5}, "delay_ms": 20}
+  }}
+}

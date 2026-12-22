@@ -6,9 +6,10 @@ compiler knows capabilities only through these files: nothing in it names a
 specific one.
 
 > Status: contracts, manifests, the registry and the static checks are
-> implemented. **No capability can run yet.** Implementations are bound to
-> contracts by the runtime (PR 4 adds mocks; PR 5 adds `filesystem.*`,
-> `document.*` and `data.*`; PR 7 adds the model-backed `data.extract`).
+> implemented. Of the built-in contracts, `data.hash`, `data.parse_json` and
+> `data.to_json` have real implementations. `filesystem.*` and `document.*` arrive
+> in PR 5, and the model-backed `data.extract` in PR 7. Until then, use mocks (see
+> RUNTIME_SPEC.md).
 
 ## Where manifests come from
 
@@ -68,7 +69,7 @@ ael capabilities describe filesystem.copy --json
 | `permissions` | The scopes the capability needs. `target` names the input that holds the resource (for example a path), so the runtime can check the actual value against what was granted. |
 | `timeout` | The default timeout, as a duration. A step's `timeout:` overrides it. |
 | `resources` | Shared resources the call occupies, for example `gpu`. The runtime serialises calls that use the same resource. |
-| `implementation` | `module:function`. Reserved for the runtime. |
+| `implementation` | `module:function`. The runtime imports it only from an allowed module prefix (`ael.capabilities.impl.` by default). |
 
 `types` declares record types (CamelCase) that capabilities and workflows can
 use. A type may refer to types declared before it, including types from

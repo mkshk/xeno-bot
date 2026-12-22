@@ -91,3 +91,25 @@ def test_compile_refuses_invalid_source(tmp_path, capsys):
     broken = tmp_path / "broken.json"
     broken.write_text('{"version": "ael-ir/1", "workflows": {}}')
     assert main(["plan", str(broken)]) == 1
+
+
+ROOT = Path(__file__).parent.parent
+
+
+def test_run_command(tmp_path, capsys):
+    mocks = str(ROOT / "examples" / "mocks" / "summarize_documents.json")
+    assert main(["run", EXAMPLE, "-i", "directory=/docs", "--mock", mocks, "-q"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"report": "report.md", "count": 2}
+    assert main(["run", EXAMPLE, "-i", "directory=/docs", "--mock", mocks, "--json"]) == 0
+    record = json.loads(capsys.readouterr().out)
+    assert record["status"] == "succeeded" and any(n["path"] == "for#1[1]/text" for n in record["nodes"])
+    inputs = tmp_path / "in.json"
+    inputs.write_text(json.dumps({"directory": "/docs", "pattern": "*.md"}))
+    assert main(["run", EXAMPLE, "--inputs", str(inputs), "--mock", mocks, "-q"]) == 0
+
+
+def test_run_failures(capsys):
+    assert main(["run", EXAMPLE, "-i", "directory=/docs"]) == 1
+    assert "pass --mock" in capsys.readouterr().err
+    assert main(["run", EXAMPLE, "-i", "nope=1"]) == 2
+    assert main(["run", EXAMPLE, "-i", "directory"]) == 2
