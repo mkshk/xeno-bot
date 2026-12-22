@@ -4,17 +4,18 @@ The runtime executes an `ael-ir/1` document (see IR.md). It never sees source
 code. It does exactly what the compiled graph says, and every failure ends up as
 a typed error record.
 
-> **Implemented (PR 4 and PR 5):**
+> **Implemented (PR 4 to PR 6):**
 > - scheduling, node states, retries with backoff, timeouts and verification;
 > - `if`, bounded `for each` and `parallel`, with fail-fast cancellation;
 > - result types checked against capability contracts;
 > - sub-workflows and deterministic agents;
 > - mocks, the pure `data.*` capabilities, and `ael run`;
 > - the policy file, permission narrowing, checks on actual argument values, and approvals (see SECURITY.md);
-> - real `filesystem.*` and `document.extract_text` capabilities.
+> - real `filesystem.*` and `document.extract_text` capabilities;
+> - persistence: a run store (SQLite, or Postgres with `ael[postgres]`), per-node checkpoints, approvals
+>   that wait in the store, `ael runs / inspect / approve / resume / replay`.
 >
 > **Not yet:**
-> - persistence and resume (PR 6);
 > - model-backed capabilities (PR 7) and agents (PR 9).
 
 ```bash
@@ -50,7 +51,7 @@ ael run flow.ael --inputs inputs.json --json --policy my.toml
 | `FAILED` | Failed after its last attempt. With `on_failure: continue` the run goes on, the result is `null`, and `failed(x)` / `error(x)` report the failure. |
 | `SKIPPED` | In a branch that was not taken. |
 | `CANCELLED` | Stopped, or never started, because the run failed, was cancelled or timed out. |
-| `WAITING_FOR_APPROVAL` | The policy requires approval for this effect, and the approver has not answered yet. A denial fails the step with `ApprovalDenied`. |
+| `WAITING_FOR_APPROVAL` | The step needs approval (from the policy, or because an earlier execution was interrupted, see Persistence) and nobody has answered yet. With a store and no one to ask, the run pauses here. A denial fails the step with `ApprovalDenied`. |
 
 **Fail-fast.** The first failure not covered by `on_failure: continue` stops the
 run. Running nodes are cancelled, nodes that never started are marked
@@ -104,6 +105,8 @@ The same record is returned by `error(step)` and stored on the node.
 | `PermissionDenied`, `ApprovalDenied` | no | a resource is outside the grants, or approval was refused |
 | `InputError`, `ImplementationMissing` | no | before the run starts |
 | `RunTimeout`, `Cancelled` | no | for the whole run |
+| `ReplayDiverged` | no | a replay reached a node without a matching checkpoint |
+| `PersistenceError` | no | the run store could not be written; the run stops rather than go on unrecorded |
 
 ## Implementations
 
@@ -120,6 +123,7 @@ The `ctx` argument carries:
 - `attempt`;
 - the pinned `contract`;
 - `log(message)`, which writes to the event stream;
+- `idempotency_key`, `RUN:NODE:HASH`: the same for every attempt and every resume of the same call with the same arguments. Pass it to external services that de-duplicate requests;
 - the effective `permissions`, `workdir` and `limits`;
 - `resolve(path)`, which turns a relative path absolute;
 - `allowed(scope, path)` and `require(scope, path)`, for re-checking extra resources.
@@ -134,16 +138,116 @@ There are three ways to bind an implementation:
 
 `RunResult.to_dict()`, or `ael run --json`, contains:
 
-- the run id, workflow, status, outputs and error;
-- per-node records: path, state, call, attempts, timing, error and result;
+- the run id, workflow, status (`succeeded`, `failed`, `cancelled` or `waiting`), mode (`run`, `resume` or `replay`), execution number, outputs and error;
+- per-node records: path, state, call, attempts, timing, error, result, and `restored` when the result came from a checkpoint;
 - the event stream.
 
 **Events:** `run_started`, `permissions` (what each workflow was granted),
-`node_started`, `node_succeeded`, `node_failed`, `node_retry`, `node_skipped`,
-`node_cancelled`, `approval_requested`, `approval_granted`, `approval_denied`,
-`capability_log` and `run_finished`. Each event carries `t_ms`, the time since the start of the run.
-
-Persistence (PR 6) will store this record and use it to resume a run.
+`node_started`, `node_succeeded` (with `restored: true` for a checkpoint),
+`node_failed`, `node_retry`, `node_skipped`, `node_cancelled`,
+`approval_requested`, `approval_granted`, `approval_denied`,
+`approval_pending`, `capability_log` and `run_finished`. Each event carries
+`t_ms`, the time since the start of that execution.
 
 **Node paths.** Loop iterations are written `for#1[2]/text`, and nodes inside a
-sub-workflow call `call/inner_step`.
+sub-workflow call `call/inner_step`. Paths are deterministic, which is what
+lets a resumed run find its checkpoints.
+
+## Persistence
+
+`ael run` stores every run unless given `--no-store`. The store is
+`--store URL`, else `$AEL_STORE`, else `sqlite:///.ael/runs.sqlite3` in the
+current directory.
+
+| URL | Store |
+|---|---|
+| `runs.sqlite3`, `sqlite:///rel/path`, `sqlite:////abs/path` | SQLite (standard library; WAL mode) |
+| `postgresql://user:pw@host/db` (optionally `#schema=name`, default `ael`) | Postgres; needs `pip install 'ael[postgres]'` (psycopg 3) |
+
+Both use one schema:
+
+| Table | Holds |
+|---|---|
+| `runs` | id, workflow, status, mode, parent run, number of executions, **the IR**, its sha256, inputs, outputs, error, working directory, policy file |
+| `nodes` | one checkpoint per node path: state, call, effect, idempotent, attempts, **arguments hash**, timing, error, result, execution |
+| `events` | every event of every execution, in order |
+| `approvals` | one request per node: capability, effect, shown arguments and their hash, reason, status (`pending` / `approved` / `denied`), who decided and when |
+
+Writes happen as things happen. A node is checkpointed when it starts, before
+every attempt (so `attempts > 0` records that its effect may have begun), and
+when it finishes. If the store cannot be written, the run fails with
+`PersistenceError`.
+
+### Resume
+
+`ael resume RUN` continues a run that `failed`, was `cancelled` or is
+`waiting`. A run still marked `running` (its process died) needs `--force`;
+two processes must never execute the same run.
+
+Resume re-executes **the IR stored with the run**, not the current source
+file, with the stored inputs and working directory, under the same run id.
+The policy is `--policy`, else the `ael.toml` in the run's working directory,
+else deny-all. Mocks are not stored: pass `--mock` again if the run used them.
+
+The workflow is evaluated again from the top, deterministically. For each step:
+
+1. Its arguments are evaluated and hashed (SHA-256 of canonical JSON).
+2. If its checkpoint `SUCCEEDED` with the same hash, the stored result is used.
+   Nothing is called, approved or verified again.
+3. Otherwise the step executes, except that a capability step whose effect is
+   not `read` and that is not `idempotent` needs approval first when its
+   checkpoint shows that
+   - it was interrupted (`RUNNING`, `CANCELLED` or waiting, with attempts > 0):
+     the effect may already have happened; or
+   - it `SUCCEEDED` with different arguments: it would happen a second time.
+
+   This holds even when the policy needs no approval for that effect.
+4. Steps that `FAILED` execute again. Idempotent and read-only steps are simply
+   repeated.
+
+`let`, `if` conditions and loop lists are recomputed. A standalone `verify`
+node is restored like a step, keyed on the arguments of its checks and the
+values of its plain expectations. A sub-workflow step that succeeded is
+restored whole; one that did not is entered, and its inner steps are restored
+one by one.
+
+### Approvals that wait
+
+When a step needs approval, the runtime uses, in order:
+
+1. a decision already in the store for this node **and these exact
+   arguments** (a request for different arguments resets it to pending);
+2. the interactive approver (a terminal prompt, or `--yes`); its answer is
+   stored;
+3. with a store and nobody to ask: the request is stored and the run
+   **pauses**. Nothing new starts, steps already running finish, and the run
+   ends with status `waiting` (exit code 3).
+
+```bash
+ael run cleanup.ael -i target=trash/x.txt     # exit 3: waiting for approval of removed
+ael inspect 117e5e                             # nodes, the pending request and its arguments
+ael approve 117e5e removed                     # or --deny, or --all
+ael resume 117e5e                              # `before` comes from its checkpoint; `removed` runs
+```
+
+Without a store, an approval nobody answers is denied, as in v0.1.
+
+### Replay
+
+`ael replay RUN` runs a finished (`succeeded` or `failed`) run again under a
+new run id, with mode `replay` and the original as parent, taking **every**
+step and verify result from the checkpoints. It never calls a capability, so
+it has no side effects and needs no policy. It reports whether the status,
+the outputs and the error type and node match the recording.
+
+A node without a matching checkpoint fails with `ReplayDiverged`. That happens
+if the recording is incomplete, or if the workflow is not deterministic over
+its recorded results. In a replay of a failed run, nodes that never finished
+in the recording wait until the recorded failure is reproduced and cancels
+them. If the run goes quiet without that, they diverge.
+
+### Inspecting
+
+`ael runs` lists runs, newest first, with pending approvals counted.
+`ael inspect RUN [--events] [--json]` shows one run. A unique prefix of at
+least 4 characters is enough wherever a run id is expected.

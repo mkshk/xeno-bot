@@ -41,6 +41,9 @@ class CallContext:
     permissions: PermissionSet = field(default_factory=PermissionSet)
     workdir: str = field(default_factory=os.getcwd)
     limits: dict = field(default_factory=dict)
+    # stable across retries and resumes of the same call with the same arguments: pass it to external
+    # services that de-duplicate requests
+    idempotency_key: str = ""
 
     def log(self, message: str, **data: Any) -> None:
         self.emit("capability_log", {"node": self.node, "message": message, **data})

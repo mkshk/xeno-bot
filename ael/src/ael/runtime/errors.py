@@ -63,6 +63,26 @@ class PermissionDenied(AELRuntimeError):
     type = "PermissionDenied"
 
 
+class ReplayDiverged(AELRuntimeError):
+    """A replay reached a node whose recorded checkpoint is missing or has different arguments."""
+
+    type = "ReplayDiverged"
+
+
+class PersistenceError(AELRuntimeError):
+    """The run store could not be written; the run stops rather than continue unrecorded."""
+
+    type = "PersistenceError"
+
+
+class Paused(Exception):
+    """Internal: an approval is pending in the run store; the run stops and can be resumed later."""
+
+    def __init__(self, paths: list[str]):
+        super().__init__(", ".join(paths))
+        self.paths = paths
+
+
 class StepFailed(Exception):
     """Internal: a node failed and the workflow must stop (fail-fast)."""
 

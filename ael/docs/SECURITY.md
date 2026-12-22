@@ -4,7 +4,7 @@ AEL treats every workflow as untrusted input, whether a person wrote it or a
 model generated it. A workflow can describe what it wants. Only the person
 running AEL decides what it gets.
 
-> Implemented as of v0.1 (PR 5): everything in this document except the
+> Implemented as of v0.2 (PR 6): everything in this document except the
 > sections marked *planned*.
 
 ## Trust boundaries
@@ -34,7 +34,9 @@ running AEL decides what it gets.
 5. **Approvals.** By default, effects classed `irreversible` or `external` need approval, plus any capability the policy lists. The step waits in `WAITING_FOR_APPROVAL` until the approver answers.
    - `ael run` asks on a terminal.
    - `--yes` approves everything the policy guards.
-   - With no terminal and no `--yes`, the answer is no (`ApprovalDenied`).
+   - With no terminal and no `--yes`, the request is stored and the run pauses (`waiting`) until someone runs `ael approve`, then `ael resume`. With `--no-store`, the answer is no (`ApprovalDenied`).
+   - A decision covers exactly the arguments that were shown: if a resumed run reaches the same node with different arguments, it asks again.
+   - **After an interruption**, a step whose effect is not `read` and that is not `idempotent` is not run again on resume without approval, whatever the policy says, because its effect may already have happened. The same applies when it already succeeded with different arguments. See RUNTIME_SPEC.md, "Resume".
 6. **Contracts are enforced.** Results that do not match the declared output type fail the step (`ContractViolation`).
 7. **No silent failures.** Every failure is a typed error record, and fail-fast cancels the rest of the run. Loops over their limit fail instead of truncating.
 
@@ -84,6 +86,23 @@ A manifest's `implementation` is imported only from allowed module prefixes
 (`ael.capabilities.impl.` by default). Mocks and Python bindings are explicit
 choices made by whoever constructs the runtime.
 
+## The run store
+
+The store (`.ael/runs.sqlite3` by default, or `$AEL_STORE`) holds every run's
+IR, inputs, step results, events and approval decisions. Treat it like the
+data it contains: a step result can include the content of a file that was
+read. When AEL creates a SQLite store, the file is readable by its owner only
+(0600, in a 0700 directory if AEL creates that too). A
+Postgres URL in `--store` or `$AEL_STORE` carries its password: prefer a
+`~/.pgpass` file or the `PGPASSWORD` variable to a password in shell history.
+
+Anyone who can write to the store can approve steps. `ael approve` records the
+local user name as the decider.
+
+Replay calls no capability, so it needs no permissions. Resume runs under the
+policy in force *now* (the run's `ael.toml`, or `--policy`), not the one the
+run started with: revoking a grant takes effect on resume.
+
 ## Known limits
 
 - **Checks happen just before each call.** A process outside AEL that swaps a directory for a symlink in the moment between the check and the call can defeat it. Run AEL as a user whose OS permissions match what you would grant.
@@ -92,5 +111,4 @@ choices made by whoever constructs the runtime.
 
 ## Planned
 
-- **PR 6:** persisted runs. Approvals can then be given later (`ael approve`), and an interrupted side effect is never re-run without approval unless it is idempotent.
 - **PR 10:** `code.python` runs generated code only inside a Docker container with no network, a read-only root, and CPU, memory and time limits. `web.fetch` respects robots.txt and rate limits.

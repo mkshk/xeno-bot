@@ -10,8 +10,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | 2 | Type system, capability contract and manifest, registry, semantic checker, `ael capabilities list/describe` | done (#6) |
 | 3 | Versioned JSON IR, lowering, effect ordering, `ael compile / ir / plan / visualize` (Mermaid) | done (#7) |
 | 4 | Runtime core: scheduler, node states, retries, timeouts, verification, if / for each / parallel, cancellation, mock capabilities, `ael run`, 3 runnable examples | done (#8) |
-| 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | **this PR: v0.1** |
-| 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | planned |
+| 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | done (#9): v0.1 |
+| 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | **this PR: v0.2** |
 | 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector index | planned |
 | 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-AST fallback and an eval set | planned |
 | 9 | Agents: deterministic and model-backed, sub-workflows, budgets, permission intersection | planned |
@@ -27,7 +27,7 @@ The v0.1 acceptance criteria are:
 - At least one real local capability.
 - A green test suite.
 
-PR 5 completes all of these. `tests/test_real_capabilities.py` runs the three examples against real files. PRs 6–11 build on that release.
+PR 5 completed all of these. `tests/test_real_capabilities.py` runs the three examples against real files. PRs 6–11 build on that release.
 
 ## Research behind the design
 
@@ -56,7 +56,23 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 5 scope (this PR): v0.1
+## PR 6 scope (this PR): v0.2
+
+- `src/ael/store/`: the run store. One SQL schema (runs, nodes, events, approvals) for SQLite (standard library, WAL) and Postgres (optional `psycopg`, own schema). Selected by URL: `--store`, `$AEL_STORE`, default `sqlite:///.ael/runs.sqlite3`.
+- Runtime:
+  - every event and node transition is written as it happens; a write failure stops the run (`PersistenceError`);
+  - per-node checkpoints with an arguments hash, and the result;
+  - resume: deterministic re-execution of the stored IR that reuses checkpoints with matching arguments;
+  - an interrupted, or changed, non-idempotent effect needs approval before it runs again;
+  - approvals are stored per node and argument hash; with nobody to ask, the run pauses (`waiting`) instead of failing;
+  - replay from checkpoints only, with divergence detection;
+  - `ctx.idempotency_key` for implementations.
+- CLI: `ael runs`, `ael inspect`, `ael approve`, `ael resume`, `ael replay`; `ael run --store / --no-store`; exit code 3 for a waiting run.
+- Tests: the store, checkpoints, resume, approvals (pause, deny, prompt), interrupted effects, replay (match, reproduced failure, divergence) and the CLI. The Postgres test runs when `AEL_TEST_POSTGRES` names a throwaway database.
+
+Out of scope: running workflows in the background or on a schedule (a service is a later idea); a store shared by several machines at once.
+
+## PR 5 scope: v0.1
 
 - `src/ael/policy.py`: the trusted `ael.toml`, which sets permissions (paths relative to the file), approvals, limits and resources. It is read from the current directory only; without one, everything is denied.
 - `src/ael/permissions.py`: permission sets with realpath-based path checks and intersection.

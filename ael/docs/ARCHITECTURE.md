@@ -1,7 +1,7 @@
 # AEL architecture
 
 > Status: the front end, the type system, the capability registry, the checker,
-> lowering to IR and the runtime core are implemented. Every other component below is the **design** for later PRs (see
+> lowering to IR, the runtime and the run store are implemented. Every other component below is the **design** for later PRs (see
 > ROADMAP.md) and does not exist yet.
 
 ```
@@ -25,7 +25,7 @@
 | Lowering | `ael.ir` | `CheckResult` → IR document (`ael-ir/1` JSON), validated | implemented |
 | Views | `ael.plan` | IR → execution plan text, Mermaid flowchart | implemented |
 | Running | `ael.runtime` | IR + inputs + bindings + policy → run record | implemented |
-| Persisting | `ael.store` | run events ↔ SQLite / Postgres | PR 6 |
+| Persisting | `ael.store` | runs, checkpoints, events, approvals ↔ SQLite / Postgres | implemented |
 | Planning | `ael.planner` | natural language → source (repaired until it checks) | PR 8 |
 
 Each stage only consumes the output of the stage before it. The runtime never sees
@@ -67,14 +67,17 @@ The document pins the exact capability contracts and argument defaults, so it
 can be audited and replayed without the source or the manifests. The full
 format is in [IR.md](IR.md).
 
-## Runtime (PR 4; persistence in PR 6)
+## Runtime and persistence
 
-The implemented behaviour is specified in [RUNTIME_SPEC.md](RUNTIME_SPEC.md). The design still to come:
+Specified in [RUNTIME_SPEC.md](RUNTIME_SPEC.md). In short:
 
-- **Node states:** PENDING, READY, RUNNING, SUCCEEDED, FAILED, SKIPPED, CANCELLED, WAITING_FOR_APPROVAL.
-- **Scheduling:** a node becomes READY when all its edges are satisfied. Read-only nodes run concurrently, up to a worker limit. A resource semaphore (`gpu=1`) serialises model calls.
+- **Scheduling:** a node starts when all its dependencies are terminal. Independent nodes run concurrently, up to a worker limit. A resource semaphore (`gpu=1`) serialises model calls.
 - **Retries:** governed by the step's `retry` block. Permission and validation errors are never retried.
-- **Checkpoints:** a checkpoint is written after every node. On resume, SUCCEEDED results are reused. An interrupted node is re-run only if it is read-only or idempotent. Otherwise it waits for approval.
+- **Checkpoints:** every node transition and event is written to the store as it happens. Each step's checkpoint carries a hash of its arguments and its result.
+- **Resume** re-executes the stored IR deterministically and reuses every checkpoint whose arguments match. That is the event-history approach of durable-execution engines, applied per node. An interrupted node with a non-idempotent effect waits for approval instead of running again.
+- **Replay** serves every result from checkpoints and calls nothing, which checks that a recording is complete and the workflow deterministic.
+
+The store is an interface (`ael.store.Store`) with one SQL implementation for SQLite and Postgres. The runtime only calls it; it never queries the store to decide what a workflow may do, apart from approvals already given for identical arguments.
 
 ## Security model
 
