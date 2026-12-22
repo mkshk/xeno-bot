@@ -317,11 +317,11 @@ def test_subworkflow_failure_fails_the_calling_step():
     assert step in ("r", "q") and f"workflow inner failed at {step}/s: no file" in r.error["message"]
 
 
-def test_model_backed_agents_are_not_implemented_yet():
+def test_model_backed_agents_need_a_model():
     src = SUB.replace("step q { use agent.reader p: \"/d/b\" }", "step q { use agent.thinker }").replace(
         "r.size + q.size", "r.size")
     r = run(src, {"filesystem.read": {"result": FILE}}, workflow="outer")
-    assert r.error["type"] == "ImplementationMissing" and "PR 9" in r.error["message"]
+    assert r.error["type"] == "ModelUnavailable" and "[models]" in r.error["message"]
 
 
 # ------------------------------------------------------------------ inputs

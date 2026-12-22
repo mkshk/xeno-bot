@@ -33,6 +33,7 @@ PRESETS = {
     "none": "no capability that needs a permission scope",
 }
 BUDGET_KEYS = {"tokens", "tool_calls", "model_calls"}
+MEMORY_MODES = ("none", "read", "read_write")
 MAX_RETRY_ATTEMPTS = 10
 MAX_AGENT_ITERATIONS = 50
 
@@ -341,6 +342,8 @@ class Checker:
                      hint="set `model: local.reasoning` (a model role) or a model name")
         if not 1 <= decl.max_iterations <= MAX_AGENT_ITERATIONS:
             self.err("E0232", f"max_iterations must be between 1 and {MAX_AGENT_ITERATIONS}", decl.span)
+        if decl.memory not in MEMORY_MODES:
+            self.err("E0241", f"agent memory must be one of {', '.join(MEMORY_MODES)}, not '{decl.memory}'", decl.span)
         for key in decl.budget:
             if key not in BUDGET_KEYS:
                 self.err("E0233", f"unknown budget '{key}'", decl.span,

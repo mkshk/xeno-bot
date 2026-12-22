@@ -4,7 +4,7 @@ AEL treats every workflow as untrusted input, whether a person wrote it or a
 model generated it. A workflow can describe what it wants. Only the person
 running AEL decides what it gets.
 
-> Implemented as of v0.4 (PR 8): everything in this document except the
+> Implemented as of v0.5 (PR 9): everything in this document except the
 > sections marked *planned*.
 
 ## Trust boundaries
@@ -15,6 +15,7 @@ running AEL decides what it gets.
 | Capability manifests (built-in, `AEL_MANIFEST_PATH`, `--manifest`) | yes: operator configuration | no: they only *require* scopes |
 | Workflow source and compiled IR | **no** | no: they can only narrow |
 | Output of the planner (`ael draft`) | **no** | no: it goes through the same checks, and is never run by the planner |
+| What a model-backed agent asks for (tool calls, results) | **no** | no: each call is checked like a step, with the agent's narrowed permissions |
 | Capability results | no: validated against the contract | no |
 
 ## Layers of defence
@@ -27,7 +28,7 @@ running AEL decides what it gets.
    - every scope the workflow needs must be non-empty after narrowing.
    
    Nothing starts until all of these pass.
-3. **Narrowing.** Effective permissions are *policy ∩ workflow grants*. A sub-workflow gets *caller ∩ its own grants*, and a deterministic agent *caller ∩ the agent's grants*. A workflow cannot grant itself anything: a grant the policy does not cover simply disappears.
+3. **Narrowing.** Effective permissions are *policy ∩ workflow grants*. A sub-workflow gets *caller ∩ its own grants*, and an agent, deterministic or model-backed, gets *caller ∩ the agent's grants*. A workflow cannot grant itself anything: a grant the policy does not cover simply disappears.
 4. **Every call is checked at run time.** Before each capability call, the runtime checks every argument a permission applies to (its `target`, such as `path`) against the effective permissions, using the actual value.
    - Paths are resolved with `realpath`, so `..` and symbolic links cannot escape a granted directory.
    - Implementations re-check every extra path they touch. For example, `filesystem.scan` skips entries whose real location is outside the grant, and logs that it did.
@@ -108,6 +109,18 @@ untrusted input:
 
 A dry run binds every capability to a synthesized implementation and refuses
 any real one, so a dry run cannot read, write or call anything.
+
+## Agents
+
+A model-backed agent lets a model choose which tool to call next and with
+which arguments. That choice is untrusted input:
+
+- The model can only call the tools the agent lists. Their scopes are checked statically against the caller, like any step's (E0304), and the policy must grant them.
+- Each call is checked against the tool's contract, then executed as an ordinary step. Its actual arguments are checked against the narrowed permissions, approvals apply, a `read_only` agent cannot run effects, and the call is recorded.
+- A denied call is reported to the model as text. It cannot be retried into success: the same arguments are denied again, and a stored denial stands.
+- Budgets (`max_iterations`, `tool_calls`, `model_calls`, `tokens`) and the agent's timeout bound how long the model can keep going.
+- Tool results are sent to the model, so the same applies as for model capabilities: treat the run store as holding them.
+- A model can still be led astray by what it reads. A file can contain text written to steer it (prompt injection). The permissions and approvals above are what limit the damage: give agents only the tools and scopes they need, and keep `irreversible` and `external` effects behind approval.
 
 ## The run store
 

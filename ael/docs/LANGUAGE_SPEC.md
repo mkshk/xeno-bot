@@ -186,7 +186,7 @@ agent reviewer {
   max_iterations: 5
   timeout: 2m
   budget { tokens: 20000, tool_calls: 10 }
-  memory: read                    // none | read | read_write
+  memory: none                    // none (read | read_write: planned)
   permissions: read_only
   // or, for a deterministic agent: workflow: some_workflow
 }
@@ -201,8 +201,15 @@ An agent is invoked with `use agent.reviewer`, and a sub-workflow with
   - it needs an `objective` or a `workflow` (E0231), and an objective needs a `model` (E0239);
   - `max_iterations` must be between 1 and 50 (E0232);
   - the budget keys are `tokens`, `tool_calls` and `model_calls` (E0233);
+  - `memory` is `none`, `read` or `read_write` (E0241);
   - an agent's own permissions must cover its tools.
-- Running: deterministic agents (`workflow:`) run their workflow. *(planned: PR 9)* Model-backed agents.
+- **Running a deterministic agent** (`workflow:`) runs its workflow with the caller's permissions narrowed by the agent's.
+- **Running a model-backed agent** (`objective:`) is a loop of model turns: each turn the model calls one of the agent's `tools` or finishes with a result of the `output` type. See RUNTIME_SPEC.md, "Agents".
+  - `model` names a model role in the policy: `local.reasoning` and `reasoning` both mean the role `reasoning`.
+  - `max_iterations` is the number of model turns (default 3). The last turn can only finish.
+  - `objective`, `context` and `instructions` are expressions over `input`; `instructions` can be a list of strings.
+  - `timeout` limits the whole agent.
+  - *(planned)* `memory: read` and `read_write`. Today an agent with memory other than `none` fails when it runs (`ImplementationMissing`).
 
 ## Permissions (static checks)
 
@@ -307,6 +314,7 @@ Precedence, from loosest to tightest:
 | E0238 | bad loop limit or parallelism |
 | E0239 | agent has an objective but no model |
 | E0240 | capability reference used as a value |
+| E0241 | unknown agent memory mode |
 | E0301 | unknown capability, workflow or agent |
 | E0302 | unknown permission scope |
 | E0303 | unknown permission preset |

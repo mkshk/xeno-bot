@@ -7,7 +7,7 @@ and verified, and nothing runs that did not pass validation.
 
 ## Status
 
-This is v0.4, an early release. What exists:
+This is v0.5, an early release. What exists:
 
 - the lexer, parser, typed AST and diagnostics;
 - the type system;
@@ -28,7 +28,11 @@ This is v0.4, an early release. What exists:
   it and feeds the errors back until it compiles, with a schema-constrained
   JSON fallback. `ael eval` measures it on a built-in task set, and
   `ael run --dry-run` runs a draft on synthesized results. See
-  [PLANNER.md](docs/PLANNER.md).
+  [PLANNER.md](docs/PLANNER.md);
+- agents: a local model works toward an objective with a fixed set of tools.
+  Every tool call is checked and recorded like a step, within budgets for turns,
+  tool calls and tokens. An agent can pause for approval and resume. See
+  [RUNTIME_SPEC.md](docs/RUNTIME_SPEC.md#agents).
 
 The commands are `ael check`, `ael ast`, `ael capabilities list|describe`,
 `ael builtins`, `ael compile`, `ael ir`, `ael plan`, `ael visualize`, `ael run`,
@@ -42,7 +46,8 @@ every call, and irreversible effects need approval. See
 
 **Not implemented yet:**
 
-- model-backed agents.
+- agent memory (`memory: read` / `read_write`);
+- sandboxed code execution and web fetching (PR 10).
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the PR-by-PR plan and the research
 behind it.
@@ -64,6 +69,7 @@ ael run compare_sources.ael -i left=data/compare/left.txt -i right=data/compare/
 ael run triage_invoices.ael -i invoice=data/invoices/acme-2026-11.txt --mock mocks/data_extract.json
 ael run ask_documents.ael -i question="What is local-first?" --mock mocks/ask_documents.json
 ael models --check            # after adding [models] to ael.toml: then drop the --mock flags
+ael run research_agent.ael -i question="What does local-first mean here?"   # an agent; needs [models]
 ael runs                                  # stored in .ael/runs.sqlite3
 ael inspect <run-id>                      # nodes, results, approvals
 ael replay <run-id>                       # re-run from checkpoints, calling nothing

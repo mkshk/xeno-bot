@@ -78,6 +78,8 @@ Specified in [RUNTIME_SPEC.md](RUNTIME_SPEC.md). In short:
 - **Replay** serves every result from checkpoints and calls nothing, which checks that a recording is complete and the workflow deterministic.
 - **Models** are capabilities like any other (`ael.models`, `ael.capabilities.impl.llm`). Their results are recorded, which is what keeps execution deterministic while reasoning stays in the models: a resumed or replayed run reuses what a model said, and never asks again.
 
+- **Agents** (`ael.runtime.agent`): a model-backed agent is a loop the runtime drives. Each model turn is recorded like a step, and each tool call the model asks for is executed *as* a step, with the same permission checks, approvals and checkpoints. The model decides what to do next; the runtime decides whether it may, and records what happened.
+
 The store is an interface (`ael.store.Store`) with one SQL implementation for SQLite and Postgres. The runtime only calls it; it never queries the store to decide what a workflow may do, apart from approvals already given for identical arguments.
 
 ## Security model

@@ -37,6 +37,7 @@ from ..ir import IR_VERSION, iter_nodes, validate
 from ..plan import fmt
 from ..policy import Policy
 from ..store.base import args_hash, canonical
+from .agent import run_agent
 from .bindings import Bindings, CallContext, invoke
 from .errors import (AELRuntimeError, CapabilityError, ContractViolation, EvaluationError, ImplementationMissing,
                      InputError, LimitExceeded, Paused, PermissionDenied, PersistenceError, ReplayDiverged,
@@ -755,8 +756,9 @@ class _Run:
             narrowed = self.narrow(agent.get("permissions"), {"input": args}, perms) if agent.get("permissions") \
                 else perms
             return await self.subworkflow(agent["workflow"], args, path, timeout, narrowed)
-        raise ImplementationMissing(f"agent {call['name']} is model-backed; model-backed agents are not implemented "
-                                    "yet (planned for PR 9)")
+        narrowed = self.narrow(agent["permissions"], {"input": args}, perms) if agent.get("permissions") else perms
+        read_only = bool(scope.get(READ_ONLY)) or (agent.get("permissions") or {}).get("preset") == "read_only"
+        return await run_agent(self, agent, args, path, timeout, narrowed, read_only)
 
     def find_agent(self, name: str, path: str) -> dict:
         for wf in self.doc["workflows"].values():

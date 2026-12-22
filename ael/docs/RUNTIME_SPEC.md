@@ -4,11 +4,11 @@ The runtime executes an `ael-ir/1` document (see IR.md). It never sees source
 code. It does exactly what the compiled graph says, and every failure ends up as
 a typed error record.
 
-> **Implemented (PR 4 to PR 8):**
+> **Implemented (PR 4 to PR 9):**
 > - scheduling, node states, retries with backoff, timeouts and verification;
 > - `if`, bounded `for each` and `parallel`, with fail-fast cancellation;
 > - result types checked against capability contracts;
-> - sub-workflows and deterministic agents;
+> - sub-workflows, deterministic agents, and model-backed agents with budgets (see "Agents");
 > - mocks, the pure `data.*` capabilities, and `ael run`;
 > - the policy file, permission narrowing, checks on actual argument values, and approvals (see SECURITY.md);
 > - real `filesystem.*` and `document.extract_text` capabilities;
@@ -17,8 +17,7 @@ a typed error record.
 > - local model capabilities (`llm.*`, `data.extract`, `vector.rank`), with roles from the policy (see MODELS.md);
 > - dry runs (`ael run --dry-run`), on synthesized results.
 >
-> **Not yet:**
-> - model-backed agents (PR 9).
+> **Not yet:** agent memory.
 
 ```bash
 cd examples
@@ -30,7 +29,7 @@ ael run flow.ael --inputs inputs.json --json --policy my.toml
 
 1. The IR is validated: version, structure, dependency targets and pinned contracts.
 2. Inputs are checked against the declared types. Unknown inputs, missing required inputs and type mismatches are `InputError`s. Defaults are evaluated.
-3. Every capability the workflow could call is resolved to an implementation. This covers sub-workflows, deterministic agents and `check` clauses. If any is missing, the run **does not start** (`ImplementationMissing`).
+3. Every capability the workflow could call is resolved to an implementation. This covers sub-workflows, deterministic agents, the tools of model-backed agents and `check` clauses. If any is missing, the run **does not start** (`ImplementationMissing`).
 4. The workflow's permissions are narrowed against the policy (see SECURITY.md). If a scope the workflow needs ends up empty, the run does not start (`PermissionDenied`).
 
 ## Scheduling
@@ -149,12 +148,78 @@ There are three ways to bind an implementation:
 `node_started`, `node_succeeded` (with `restored: true` for a checkpoint),
 `node_failed`, `node_retry`, `node_skipped`, `node_cancelled`,
 `approval_requested`, `approval_granted`, `approval_denied`,
-`approval_pending`, `capability_log` and `run_finished`. Each event carries
+`approval_pending`, `capability_log`, `agent_started`, `agent_turn`,
+`agent_finished` and `run_finished`. Each event carries
 `t_ms`, the time since the start of that execution.
 
 **Node paths.** Loop iterations are written `for#1[2]/text`, and nodes inside a
-sub-workflow call `call/inner_step`. Paths are deterministic, which is what
+sub-workflow call `call/inner_step`. The turns and tool calls of an agent called by
+step `q` are `q/turn1`, `q/tool1`, `q/turn2`, and so on. Paths are deterministic, which is what
 lets a resumed run find its checkpoints.
+
+## Agents
+
+A step that calls a deterministic agent (`workflow:`) runs that workflow, like
+`use workflow.name`. A step that calls a model-backed agent (`objective:`) runs
+a loop of model turns, driven by the runtime (`ael.runtime.agent`):
+
+1. The prompt lists the agent's tools, generated from their contracts
+   (description, effect, arguments with types and defaults, result type), and
+   then its instructions, objective, context, inputs, the result type, and the
+   number of turns.
+2. Each turn is one call to the agent's model role. The reply is constrained
+   by a JSON Schema to `{"action": "call", "tool", "args"}`, with arguments
+   typed from the tool's contract, or to `{"action": "finish", "result"}` with
+   the agent's output type. Decoding is greedy with the policy's seed, reasoning
+   is off unless the role turns it on, and a reply is capped at 2048 tokens.
+3. A call is checked against the tool's contract (known tool, known
+   arguments, required ones present, types), with defaults filled in. It then
+   runs as an ordinary step at `<step>/toolN`, with permission checks against the
+   actual arguments, `read_only`, approvals, the contract's timeout, result
+   checks and a checkpoint. A tool is never retried by the runtime.
+4. What happened goes back to the model as the next message: the result as
+   JSON (cut at 4,000 characters, with a marker giving the full length), or the
+   error type and message. Rejected replies and denied calls are reported in
+   the same way.
+5. A `finish` result is fitted to the output type (record defaults filled in)
+   and checked. If it does not conform, the model is told why and can try
+   again.
+
+**Limits.** `max_iterations` is the number of turns. On the last turn, and
+once `budget.tool_calls` is spent, the schema offers only `finish`.
+`budget.model_calls` lowers the turn limit. If the total tokens (input plus
+output) exceed `budget.tokens`, or the conversation grows past the role's
+`max_input_chars`, the agent fails with `LimitExceeded`. So does an agent
+that has not produced a valid result by its last turn. The agent's `timeout`
+and the step's `timeout` both apply (`Timeout`).
+
+**Permissions.** The tools get the caller's permissions narrowed by the
+agent's `permissions`, if it declares any. A `read_only` agent, or an agent
+called from a `read_only` workflow, cannot run a tool whose effect is not
+`read`, even in hand-written IR.
+
+**Failure.** A failed agent fails its step with the error's type, and that
+step is not retried, because tools may have had effects. Errors of single
+tools do not fail the agent: the model hears about them.
+
+**Checkpoints.** Each turn is recorded at `<step>/turnN`. Its key is the role
+and the whole conversation so far, including tool results. On resume, a turn
+with the same conversation is taken from its checkpoint, and so is a tool call
+with the same arguments. An agent paused for approval therefore continues where
+it stopped, without asking the model again. If a tool result has changed, the
+conversation differs and the model is asked again from that turn on. A finished
+agent step is restored as a whole, like any step, and so is a failed one in a
+replay. Replay does not re-run the turns of a recorded agent.
+
+**Dry runs** return a sample of the agent's output type without calling the
+model or the tools.
+
+**Events:** `agent_started`, `agent_turn` (turn, action, tool, tokens so far,
+and a `problem` when the reply was rejected) and `agent_finished`. Model calls
+are logged as `capability_log` with the token counts.
+
+**Not implemented:** agent memory (`memory: read` / `read_write`), more than
+one tool call per turn, and streaming.
 
 ## Dry runs
 

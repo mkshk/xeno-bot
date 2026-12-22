@@ -125,7 +125,9 @@ class _SQLStore(Store):
                 "INSERT INTO {p}runs (run_id, workflow, status, mode, parent_run_id, executions, ir, ir_sha256, inputs, "
                 "workdir, policy_source, created_at, updated_at) VALUES (?, ?, 'running', ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)"),
                 (run["run_id"], run["workflow"], run.get("mode", "run"), run.get("parent_run_id"),
-                 canonical(run["ir"]), run.get("ir_sha256"), canonical(run["inputs"]), run["workdir"],
+                 # key order kept: record fields and tool parameters are ordered, and a resumed run must build
+                 # the same prompts as the first execution
+                 json.dumps(run["ir"], separators=(",", ":"), ensure_ascii=False), run.get("ir_sha256"), canonical(run["inputs"]), run["workdir"],
                  run.get("policy_source"), now, now))
             return 1
 

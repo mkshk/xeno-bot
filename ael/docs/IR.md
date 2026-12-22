@@ -49,6 +49,29 @@ ael visualize summarize.json > summarize.mmd
 }
 ```
 
+## Agent
+
+```jsonc
+{
+  "name": "librarian",
+  "model": "local.default",                  // a model role; null for a deterministic agent
+  "objective": Expr | null, "context": Expr | null, "instructions": Expr | null,   // over `input`
+  "tools": ["filesystem.read@1.0.0"],          // pinned in "capabilities"
+  "tool_types": { "filesystem.read@1.0.0": {"input": {"path": "Path", …}, "output": {"record": "FileContent"}} },
+  "workflow": null | "name",                   // deterministic agent: the workflow it runs
+  "inputs": { "question": {"type": "String", "required": true} },
+  "output": "String" | Type,
+  "max_iterations": 3, "timeout_ms": null | 120000,
+  "budget": {"model_calls": 5, "tokens": 20000, "tool_calls": 10},   // any subset
+  "memory": "none",
+  "permissions": null | {"preset": …} | {"grants": …}
+}
+```
+
+`tool_types` holds each tool's argument and result types in IR form. The
+runtime builds the model's argument schemas from it and checks every call the
+model asks for against it. Records it names are in `types`.
+
 ## Graphs and nodes
 
 A graph is `{"nodes": [Node, …]}` in source order. Every node has:

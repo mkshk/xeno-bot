@@ -13,8 +13,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | 5 | Policy file (`ael.toml`), permissions and approvals, real `filesystem.*`, `document.*`, `data.*` capabilities | done (#9): v0.1 |
 | 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | done (#10): v0.2 |
 | 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector ranking | done (#11): v0.3 |
-| 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-outline fallback and an eval set | **this PR: v0.4** |
-| 9 | Agents: deterministic and model-backed, sub-workflows, budgets, permission intersection | planned |
+| 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-outline fallback and an eval set | done (#12): v0.4 |
+| 9 | Agents: model-backed agents (deterministic ones and sub-workflows exist since PR 4), budgets, permission intersection, tool calls as checkpointed steps | **this PR: v0.5** |
 | 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | planned |
 | 11 | Optional Playwright browser, directory watch and ingestion, MCP capability bridge | planned |
 | later | LSP and syntax highlighting, Xeno integration (run workflows from chat) | idea |
@@ -56,7 +56,24 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 8 scope (this PR): v0.4
+## PR 9 scope (this PR): v0.5
+
+- `src/ael/runtime/agent.py`: the agent loop.
+  - The prompt is generated from the tools' contracts.
+  - Each turn's reply is constrained to a tool call or a final result, and is checked again on arrival.
+  - Tool calls run as ordinary steps (`q/toolN`): permissions, approvals, `read_only`, checkpoints.
+  - Errors and rejections go back to the model.
+  - Budgets for turns, tool calls, model calls and tokens; a timeout; the last turn can only finish.
+  - Turns are checkpointed by conversation (`q/turnN`), so an agent can pause for approval and resume without asking the model again.
+- IR: agents carry `tool_types`, the typed signature of each tool.
+- Store: the IR is stored in its key order, so a resumed run builds the same prompts.
+- Checker: E0241 (unknown memory mode). CLI: agent turns in the progress output.
+- Example: `examples/research_agent.ael`, run against a real local model.
+- Tests: a fake model server covering the loop, rejections, permission denials, budgets, timeout, approval and resume, replay, and read_only.
+
+Out of scope: agent memory (`memory: read` / `read_write`), several tool calls per turn, letting the planner write agents.
+
+## PR 8 scope: v0.4
 
 - `src/ael/planner/`:
   - the prompt (language reference, scopes, a catalog generated from the registry, builtins);

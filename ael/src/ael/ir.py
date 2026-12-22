@@ -182,10 +182,13 @@ class Lowerer:
         inputs = {p.name: {"type": type_json(p.type, self.named), "required": p.required} for p in info.inputs.values()}
         output = type_json(info.output, self.named)
         tools = [s.ref for s in info.tools]
-        for ref in decl.tools:
-            spec = self.r.registry.resolve(ref.name, ref.version)
-            if spec is not None:
-                self.capabilities[spec.ref] = spec.to_dict()
+        tool_types: dict[str, dict] = {}  # typed signatures, for argument schemas and checks at run time
+        for spec in info.tools:
+            self.capabilities[spec.ref] = spec.to_dict()
+            tool_types[spec.ref] = {
+                "input": {p.name: type_json(p.type, self.named) for p in spec.inputs.values()},
+                "output": "Any" if spec.output_from_arg else type_json(spec.output, self.named),
+            }
         return {
             "name": decl.name,
             "model": decl.model,
@@ -193,6 +196,7 @@ class Lowerer:
             "context": self.expr(decl.context) if decl.context is not None else None,
             "instructions": self.expr(decl.instructions) if decl.instructions is not None else None,
             "tools": tools,
+            "tool_types": tool_types,
             "workflow": decl.workflow,
             "inputs": inputs,
             "output": output,

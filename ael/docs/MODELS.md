@@ -10,8 +10,9 @@ decision, like permissions.
 > OpenAI-compatible local servers (llama-server, vLLM, LM Studio), the
 > capabilities above, `vector.rank`, and `ael models`.
 >
-> Not yet: model-backed agents (PR 9), and a persistent vector index.
-> `vector.rank` ranks the vectors it is given.
+> PR 9 added model-backed agents, which use the same roles (see "Agents" below).
+>
+> Not yet: a persistent vector index. `vector.rank` ranks the vectors it is given.
 
 ## Configuration
 
@@ -110,3 +111,20 @@ default one model call runs at a time (`[resources] gpu = 1`).
 `examples/ask_documents.ael` puts them together: it embeds documents and a
 question, ranks them, classifies the question and answers from the best
 document.
+
+## Agents
+
+A model-backed agent (`agent x { model: local.default  objective: ... }`)
+uses the role its `model` names: `local.default` and `default` both mean the
+role `default`. Each turn is one chat request to that role, with the same
+options, seed and reasoning setting as `llm.generate`, a JSON Schema in
+`format` (Ollama) or `response_format` (OpenAI-compatible), and `num_predict` /
+`max_tokens` 2048. Turns hold the `gpu` resource. The schema uses `anyOf` and
+`const`, which Ollama and llama.cpp grammars support. How the loop works:
+RUNTIME_SPEC.md, "Agents".
+
+`examples/research_agent.ael` has an agent list a directory, read what looks
+relevant, and answer with its sources. With qwen3.5:9b on Ollama
+(RTX 3070) it took 3 turns and 3.9 s for a question the files answer. For
+one they do not answer, it read every file and replied that the files do not
+mention it, in 5 turns and 4.2 s.

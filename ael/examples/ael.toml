@@ -14,8 +14,8 @@ max_workers    = 4
 max_iterations = 100
 timeout        = "5m"
 
-# Local models for llm.*, data.extract and ask_documents.ael. Uncomment and name
-# models your server has (`ael models --check` tells you). If the server is
+# Local models for llm.*, data.extract, ask_documents.ael and research_agent.ael.
+# Uncomment and name models your server has (`ael models --check` tells you). If the server is
 # shared with other apps, set `options` to what they send for the same model
 # (Ollama reloads a model whose num_ctx changes). See docs/MODELS.md.
 #

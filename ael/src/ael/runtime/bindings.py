@@ -138,6 +138,8 @@ class Bindings:
                         agent = doc["workflows"][name]["agents"].get(call["name"]) or doc["agents"].get(call["name"])
                         if agent and agent.get("workflow"):
                             visit(agent["workflow"])
+                        elif agent:  # model-backed: every tool it may call
+                            needed.update(dict.fromkeys(agent.get("tools", [])))
                 for clause in node.get("verify", []) + node.get("clauses", []):
                     if "check" in clause:
                         needed[clause["check"]["ref"]] = None

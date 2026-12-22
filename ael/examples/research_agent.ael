@@ -1,0 +1,57 @@
+// A model-backed agent: a local model looks through a directory with two
+// read-only tools and answers a question, citing the files it used.
+// Every tool call is an ordinary step (q/tool1, q/tool2, ...): checked against
+// the permissions, recorded, and reused on resume. Needs a [models] section in
+// ael.toml with a `default` role (see docs/MODELS.md).
+//
+//   ael run research_agent.ael -i question="What does local-first mean here?"
+
+schema Answer {
+  answer: String "one or two sentences, from the files only"
+  sources: List<Path> "the files the answer is based on"
+}
+
+agent librarian {
+  model: local.default
+  objective: "Answer this question from the files in ${input.directory}: ${input.question}"
+  instructions: [
+    "List the directory first, then read only the files that look relevant.",
+    "If the files do not answer the question, say so in the answer and leave sources empty."
+  ]
+  tools: [filesystem.scan, filesystem.read]
+  input { question: String  directory: Path }
+  output: Answer
+  permissions: read_only
+  max_iterations: 6
+  budget { tool_calls: 4  tokens: 40000 }
+}
+
+workflow research {
+  description: "Answer a question about a directory of notes with a local agent"
+
+  input {
+    question: String
+    directory: Path = "data/docs"
+  }
+
+  permissions {
+    filesystem.read: [input.directory]
+    filesystem.write: ["out"]
+  }
+
+  step found { use agent.librarian  question: input.question  directory: input.directory }
+
+  let sources = join(found.sources, ", ")
+
+  step save {
+    use filesystem.write
+    path: "out/answer.md"
+    content: "# ${input.question}\n\n${found.answer}\n\nSources: ${sources}\n"
+    overwrite: true
+  }
+
+  output {
+    answer = found.answer
+    sources = found.sources
+  }
+}

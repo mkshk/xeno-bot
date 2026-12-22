@@ -27,6 +27,7 @@ import argparse
 import dataclasses
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -233,8 +234,15 @@ def _progress(event: dict) -> None:
               f"waiting {event['delay_ms']} ms", file=sys.stderr)
     elif kind == "node_failed":
         err = event["error"]
-        tail = "  (continuing: on_failure: continue)" if event.get("continued") else ""
+        agent_tool = re.fullmatch(r"tool\d+", node.rsplit("/", 1)[-1]) is not None and "/" in node
+        tail = "  (reported to the agent)" if agent_tool else (
+            "  (continuing: on_failure: continue)" if event.get("continued") else "")
         print(f"{t}  FAIL   {node}  {err['type']}: {err['message']}{tail}", file=sys.stderr)
+    elif kind == "agent_turn":
+        what = f"call {event['tool']}" if event.get("tool") else event["action"]
+        if event.get("problem"):
+            what = f"reply rejected: {event['problem']}"
+        print(f"{t}  agent  {node}  turn {event['turn']}: {what}  ({event['tokens']} tokens so far)", file=sys.stderr)
     elif kind == "node_skipped" and "/" not in node:
         print(f"{t}  skip   {node}", file=sys.stderr)
 
