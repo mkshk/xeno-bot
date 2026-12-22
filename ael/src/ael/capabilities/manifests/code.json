@@ -1,0 +1,32 @@
+{
+  "manifest_version": 1,
+  "description": "Untrusted code, run in a sandbox: a fresh Docker container with no network, no host files, a read-only root and the policy's limits.",
+  "types": {
+    "CodeResult": {
+      "stdout": "String",
+      "stderr": "String",
+      "result": "Any",
+      "exit_code": "Int",
+      "duration_ms": "Int",
+      "truncated": "Bool"
+    }
+  },
+  "capabilities": [
+    {
+      "name": "code.python",
+      "version": "1.0.0",
+      "description": "Run Python code in the sandbox. The code reads INPUT and sets RESULT (both JSON values); what it prints is stdout. A non-zero exit fails the step (CodeFailed).",
+      "input": {
+        "code": {"type": "String", "description": "Python source; INPUT is bound, assign RESULT"},
+        "input": {"type": "Any?", "description": "a JSON value passed to the code as INPUT"}
+      },
+      "output": "CodeResult",
+      "effect": "read",
+      "idempotent": true,
+      "permissions": [{"scope": "code.python"}],
+      "timeout": "10m",
+      "resources": ["sandbox"],
+      "implementation": "ael.capabilities.impl.code:python"
+    }
+  ]
+}

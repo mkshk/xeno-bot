@@ -45,6 +45,7 @@ class CallContext:
     # services that de-duplicate requests
     idempotency_key: str = ""
     models: Any = None  # ael.models.ModelConfig from the policy; None when no models are configured
+    policy: Any = None  # the trusted ael.policy.Policy (sandbox and web settings); None outside a run
 
     def log(self, message: str, **data: Any) -> None:
         self.emit("capability_log", {"node": self.node, "message": message, **data})

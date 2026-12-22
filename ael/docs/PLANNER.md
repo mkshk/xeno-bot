@@ -23,7 +23,8 @@ role `planner` if there is one, otherwise `default`, or `--role`.
 1. **Source.** The model gets a compact language reference with a worked
    example, the permission scopes, the capability catalog (generated from the
    registry, with exact argument names and types), and the builtins. That is
-   about 1,900 tokens, so it fits small contexts. The model replies with one
+   about 2,100 tokens (since PR 10 added `code.python` and `web.fetch` to the
+   catalog), so it fits small contexts. The model replies with one
    AEL file.
 2. **Check and repair.** The file is parsed and checked. If there are errors,
    the model gets each one back with its code, message, the line it is on and

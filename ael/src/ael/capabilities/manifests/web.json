@@ -1,0 +1,33 @@
+{
+  "manifest_version": 1,
+  "description": "The web, read politely: robots.txt is obeyed, requests to a host are spaced out, private addresses are refused.",
+  "types": {
+    "WebPage": {
+      "url": "String",
+      "final_url": "String",
+      "status": "Int",
+      "content_type": "String",
+      "title": "String?",
+      "text": "String",
+      "bytes": "Int",
+      "truncated": "Bool"
+    }
+  },
+  "capabilities": [
+    {
+      "name": "web.fetch",
+      "version": "1.0.0",
+      "description": "GET one http(s) URL and return its text (HTML converted to text). Redirects are followed only to granted URLs.",
+      "input": {
+        "url": {"type": "String", "description": "an http or https URL covered by a web.fetch grant"},
+        "max_bytes": {"type": "Int?", "description": "read at most this much (never more than web.max_bytes)"}
+      },
+      "output": "WebPage",
+      "effect": "read",
+      "idempotent": true,
+      "permissions": [{"scope": "web.fetch", "target": "url"}],
+      "timeout": "2m",
+      "implementation": "ael.capabilities.impl.web:fetch"
+    }
+  ]
+}

@@ -121,11 +121,32 @@ not known until then. See SECURITY.md.
 | `llm.classify` | read, resource `gpu` | none (as above) |
 | `llm.embed` | read, resource `gpu` | none (as above) |
 | `vector.rank` | read | none |
+| `code.python` | read, resource `sandbox` | code.python |
+| `web.fetch` | read | web.fetch (`url`) |
 
 Model-backed capabilities need no permission scope: they read nothing and
 write nothing outside the run. What gates them is the policy's `[models]`
 section. Without it they cannot run, and only the models it names, on local or
 private servers, can be used. See MODELS.md.
+
+`code.python` runs Python in a fresh Docker container with no network and no
+host files. The code gets `INPUT` (a JSON value), sets `RESULT` (a JSON value),
+and can print. It returns `CodeResult {stdout, stderr, result, exit_code,
+duration_ms, truncated}`. A non-zero exit fails the step (`CodeFailed`), and so
+does running past the time limit (`SandboxTimeout`). If Docker or the image is
+missing, the error is `SandboxUnavailable`. Its effect is `read` because it
+cannot touch anything outside its container. The `code.python` scope is what
+allows it, and the policy can also require approval for it. Limits come from
+the policy's `[sandbox]` section. See SECURITY.md, "The code sandbox".
+
+`web.fetch` GETs one http(s) URL and returns `WebPage {url, final_url, status,
+content_type, title, text, bytes, truncated}`, with HTML converted to text. The
+`web.fetch` grants are URL patterns: `example.com`, `*.example.com`, or a prefix
+such as `https://example.com/docs`. It obeys robots.txt, spaces out requests to
+a host and refuses private addresses. Its errors are `RobotsDisallowed`,
+`RobotsUnavailable`, `PrivateAddressRefused`, `HTTPError` (retryable for 429 and
+5xx), `UnsupportedContent` and `FetchFailed`. Settings come from `[web]`. See
+SECURITY.md, "Web fetching".
 
 ## Planned: MCP bridge (PR 11)
 

@@ -84,9 +84,10 @@ The store is an interface (`ael.store.Store`) with one SQL implementation for SQ
 
 ## Security model
 
-Implemented as described in [SECURITY.md](SECURITY.md); the sandbox for `code.python` is planned (PR 10). In short:
+Implemented as described in [SECURITY.md](SECURITY.md). In short:
 
 - The trusted policy lives in `ael.toml`, outside the workflow. A workflow's `permissions` can only narrow it.
 - Effect classes `write`, `irreversible` and `external` can require approval by policy.
-- No capability executes code on the host. `code.python` (PR 10) runs only inside a Docker container with no network, a read-only root and resource limits.
+- No capability executes code on the host. `code.python` runs only inside a fresh Docker container with no network, no host files, a read-only root and resource limits from the policy (`ael.sandbox`).
+- `web.fetch` (`ael.web`) obeys robots.txt, spaces out requests per host, refuses private addresses and checks every redirect against the grants.
 - LLM-generated source is untrusted input. It goes through the same checker as hand-written source and cannot raise its own permissions.

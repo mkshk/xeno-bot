@@ -3,8 +3,13 @@
 A PermissionSet maps each scope to the resources it covers. Filesystem scopes
 hold directories or files: a path is covered when it is, or lies under, one of
 them. Paths are normalised with `os.path.realpath`, so `..` and symbolic links
-cannot escape a granted directory. Other scopes hold plain strings, where `*`
-covers everything.
+cannot escape a granted directory. Web scopes (`web.*`) hold URL patterns:
+
+    example.com                 that host, http or https, any path
+    *.example.com               any subdomain of example.com (not example.com itself)
+    https://example.com/docs    that scheme and host, and paths under /docs
+
+Other scopes hold plain strings. In every scope, `*` covers everything.
 
 Permissions only ever shrink: the policy grants the most, a workflow narrows
 it, and a sub-workflow or agent narrows it again (intersection).
@@ -12,13 +17,74 @@ it, and a sub-workflow or agent narrows it again (intersection).
 from __future__ import annotations
 
 import os
-from typing import Iterable
+from typing import Iterable, NamedTuple
+from urllib.parse import urlsplit
 
 ANY = "*"
 
 
 def is_path_scope(scope: str) -> bool:
     return scope.split(".")[0] == "filesystem"
+
+
+def is_url_scope(scope: str) -> bool:
+    return scope.split(".")[0] == "web"
+
+
+class URLPattern(NamedTuple):
+    scheme: str | None  # None: http or https
+    host: str  # lower case; "*.example.com" for subdomains
+    path: str  # prefix, "/" for any
+
+    @classmethod
+    def parse(cls, text: str) -> "URLPattern":
+        text = text.strip()
+        if "://" not in text:
+            host, _, rest = text.partition("/")
+            return cls(None, host.lower().rstrip("."), "/" + rest if rest else "/")
+        parts = urlsplit(text)
+        host = (parts.hostname or "").rstrip(".")
+        if parts.port and parts.port != {"http": 80, "https": 443}.get(parts.scheme):
+            host = f"{host}:{parts.port}"
+        return cls(parts.scheme.lower(), host, parts.path or "/")
+
+    def matches(self, url: str) -> bool:
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            return False
+        if parts.scheme not in ("http", "https") or (self.scheme and parts.scheme != self.scheme):
+            return False
+        host = (parts.hostname or "").rstrip(".")
+        if port and port != {"http": 80, "https": 443}[parts.scheme]:
+            host = f"{host}:{port}"
+        if not _host_in(host, self.host):
+            return False
+        return _path_in(parts.path or "/", self.path)
+
+    def covers(self, other: "URLPattern") -> bool:
+        """Every URL `other` matches is matched by this pattern."""
+        if self.scheme and other.scheme != self.scheme:
+            return False
+        if other.host.startswith("*."):  # a set of hosts: only a wildcard that contains all of them covers it
+            hosts = self.host.startswith("*.") and other.host[1:].endswith(self.host[1:])
+        else:
+            hosts = _host_in(other.host, self.host)
+        return hosts and _path_in(other.path, self.path)
+
+
+def _host_in(host: str, pattern: str) -> bool:
+    if pattern.startswith("*."):
+        return host.endswith(pattern[1:]) and host != pattern[2:]
+    return host == pattern
+
+
+def _path_in(path: str, prefix: str) -> bool:
+    if prefix in ("", "/"):
+        return True
+    prefix = prefix.rstrip("/")
+    return path == prefix or path.startswith(prefix + "/")
 
 
 def normalize(path: str, base: str) -> str:
@@ -64,6 +130,8 @@ class PermissionSet:
         if is_path_scope(scope):
             path = normalize(resource, base)
             return any(within(path, root) for root in granted)
+        if is_url_scope(scope):
+            return any(URLPattern.parse(g).matches(str(resource)) for g in granted)
         return str(resource) in granted
 
     def intersect(self, other: "PermissionSet") -> "PermissionSet":
@@ -83,6 +151,16 @@ class PermissionSet:
                         if within(a, b):
                             keep.add(a)
                         elif within(b, a):
+                            keep.add(b)
+                out[scope] = sorted(keep)
+            elif is_url_scope(scope):
+                keep = set()
+                for a in mine:
+                    for b in theirs:
+                        pa, pb = URLPattern.parse(a), URLPattern.parse(b)
+                        if pb.covers(pa):
+                            keep.add(a)
+                        elif pa.covers(pb):
                             keep.add(b)
                 out[scope] = sorted(keep)
             else:

@@ -4,7 +4,7 @@ AEL treats every workflow as untrusted input, whether a person wrote it or a
 model generated it. A workflow can describe what it wants. Only the person
 running AEL decides what it gets.
 
-> Implemented as of v0.5 (PR 9): everything in this document except the
+> Implemented as of v0.6 (PR 10): everything in this document except the
 > sections marked *planned*.
 
 ## Trust boundaries
@@ -122,6 +122,47 @@ which arguments. That choice is untrusted input:
 - Tool results are sent to the model, so the same applies as for model capabilities: treat the run store as holding them.
 - A model can still be led astray by what it reads. A file can contain text written to steer it (prompt injection). The permissions and approvals above are what limit the damage: give agents only the tools and scopes they need, and keep `irreversible` and `external` effects behind approval.
 
+## The code sandbox
+
+`code.python` runs code a workflow carries, which may be model-generated, so
+it never runs on the host. Each call starts a fresh container:
+
+- `--network none`: no network interfaces apart from loopback;
+- no host directories mounted. The input goes in on stdin as JSON, and the output comes back on stdout;
+- a read-only root filesystem and a 64 MB `/tmp` (tmpfs, `nosuid`, `nodev`);
+- runs as `nobody` (65534), with `--cap-drop ALL` and `no-new-privileges`;
+- memory without swap (default 256 MB), CPUs (1), processes (64), open files (256), file size (64 MB) and wall time (30 s), after which the container is killed and removed;
+- `--pull never`: the image must already be present, so AEL never downloads anything itself;
+- output is capped (`max_output_bytes`), inside the container and when read, and the result says when it was cut.
+
+The limits come only from the policy's `[sandbox]` section; a workflow cannot
+change them. The scope `code.python` must be granted. Its effect is `read`, so
+by default it needs no approval: add `approvals.capabilities = ["code.python"]`
+to ask every time (the example policy does).
+
+What this does not protect against: a container shares the host's kernel, so a
+kernel exploit can escape it. That is the limit of Docker's isolation (default
+seccomp profile, namespaces, cgroups). For hostile code, use a VM-backed runtime
+(gVisor's `runsc`, Kata) as Docker's default runtime, or do not grant the scope.
+Anyone who can talk to the Docker daemon controls the host: AEL uses the
+`docker` CLI with your user's access.
+
+## Web fetching
+
+`web.fetch` reads pages on the operator's behalf, so it follows both the
+grants and the sites' wishes:
+
+- The URL, and every redirect target, must match a `web.fetch` grant: a host (`example.com`), its subdomains (`*.example.com`), or a scheme, host and path prefix (`https://example.com/docs`). Grants narrow by intersection like any other.
+- **robots.txt** (RFC 9309) is read before the first request to each host and cached for 24 hours:
+  - its rules for the user agent apply, and so does its `Crawl-delay`;
+  - 401 and 403 count as "access restricted", so nothing is fetched;
+  - any other 4xx means there are no rules;
+  - 5xx or no answer means nothing is fetched until it can be read.
+- Requests to the same host are spaced at least `web.min_interval` apart (1 s by default) within one AEL process.
+- **Private and local addresses** (loopback, RFC 1918, link-local, ...) are refused unless the policy sets `web.allow_private = true`. This keeps a workflow from reaching services on your machine or network, such as a model server, a router or cloud metadata. The host is resolved once, every address it returns is checked, and the connection goes to the checked address, so DNS rebinding cannot switch it.
+- Only GET over http(s), at most 5 redirects, text content only, a capped body (`web.max_bytes`). TLS certificates are verified. Proxy variables are ignored.
+- The user agent is `ael-runtime/<version>`, without contact details. Set `web.user_agent` to add one if you fetch at volume.
+
 ## The run store
 
 The store (`.ael/runs.sqlite3` by default, or `$AEL_STORE`) holds every run's
@@ -143,8 +184,9 @@ run started with: revoking a grant takes effect on resume.
 
 - **Checks happen just before each call.** A process outside AEL that swaps a directory for a symlink in the moment between the check and the call can defeat it. Run AEL as a user whose OS permissions match what you would grant.
 - **Timeouts cannot stop sync code.** A synchronous implementation that hangs keeps its thread busy after the timeout fires. The step still fails on time.
-- **Non-path resources** (scopes outside `filesystem.*`) are matched as exact strings, or `*`.
+- **Other resources** (scopes outside `filesystem.*` and `web.*`) are matched as exact strings, or `*`.
+- **The rate limit is per process.** Two AEL processes fetching from the same host each keep their own spacing.
 
 ## Planned
 
-- **PR 10:** `code.python` runs generated code only inside a Docker container with no network, a read-only root, and CPU, memory and time limits. `web.fetch` respects robots.txt and rate limits.
+- **PR 11:** an optional Playwright browser under the same web rules, directory watching, and an MCP bridge whose tools get contracts and permission scopes like built-in capabilities.

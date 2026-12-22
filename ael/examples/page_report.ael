@@ -1,0 +1,51 @@
+// Fetch a web page politely, analyse it in the sandbox, write a short report.
+// web.fetch obeys robots.txt, spaces out requests to a host and refuses
+// private addresses; code.python runs in a fresh Docker container with no
+// network and no host files. ael.toml here asks before running code.
+//
+//   ael run page_report.ael -i url=https://example.com/
+//   (needs Docker and `docker pull python:3.12-slim`)
+
+workflow page_report {
+  description: "Word statistics for one web page"
+
+  input { url: String = "https://example.com/" }
+
+  permissions {
+    web.fetch: [input.url]
+    code.python: ["*"]
+    filesystem.write: ["out"]
+  }
+
+  step page {
+    use web.fetch
+    url: input.url
+    verify { expect len(page.text) > 0, "the page has no text" }
+  }
+
+  step stats {
+    use code.python
+    input: page.text
+    code: """
+      import collections, re
+      words = re.findall(r"[a-z']+", INPUT.lower())
+      common = collections.Counter(w for w in words if len(w) > 3).most_common(5)
+      RESULT = {"words": len(words), "common": [w for w, _ in common]}
+    """
+  }
+
+  let common = join(stats.result.common, ", ")
+
+  step saved {
+    use filesystem.write
+    path: "out/page_report.md"
+    content: "# ${page.title}\n\n${page.final_url}\n\n${stats.result.words} words; most common: ${common}\n"
+    overwrite: true
+  }
+
+  output {
+    title = page.title
+    words = stats.result.words
+    report = saved.path
+  }
+}

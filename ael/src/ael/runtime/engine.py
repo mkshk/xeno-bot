@@ -801,7 +801,7 @@ class _Run:
         ctx = CallContext(self.run_id, path, call["ref"], attempt, self.emit,
                           self.doc["capabilities"].get(call["ref"], {}), perms, self.opts.workdir,
                           {"max_file_bytes": self.policy.max_file_bytes},
-                          f"{self.run_id}:{path}:{args_hash(args)[:16]}", self.policy.models)
+                          f"{self.run_id}:{path}:{args_hash(args)[:16]}", self.policy.models, self.policy)
         sems = [self.resources.setdefault(r, asyncio.Semaphore(self.opts.resources.get(r, 1)))
                 for r in sorted(resources)]
         async with self.workers:

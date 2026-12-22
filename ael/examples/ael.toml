@@ -5,9 +5,12 @@
 [permissions]
 "filesystem.read"  = ["data", "out"]
 "filesystem.write" = ["out"]
+"web.fetch"        = ["example.com"]   # page_report.ael; add the sites you want to read
+"code.python"      = ["*"]             # runs in the Docker sandbox ([sandbox] below)
 
 [approvals]
 effects = ["irreversible", "external"]
+capabilities = ["code.python"]        # ask before running code, even in the sandbox
 
 [limits]
 max_workers    = 4
@@ -26,3 +29,20 @@ timeout        = "5m"
 # [models.roles]
 # default = "qwen3.5:9b"
 # embed = { model = "qwen3-embedding:0.6b", options = {} }
+
+# The sandbox for code.python (these are the defaults). The image must already
+# be present: AEL never pulls it (`docker pull python:3.12-slim`).
+#
+# [sandbox]
+# image = "python:3.12-slim"
+# memory = "256m"
+# cpus = 1
+# pids = 64
+# timeout = "30s"
+#
+# web.fetch (defaults). Put a contact address in user_agent if you fetch a lot.
+#
+# [web]
+# user_agent = "ael-runtime/0.6"
+# min_interval = "1s"
+# max_bytes = 2000000

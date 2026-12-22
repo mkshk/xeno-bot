@@ -7,7 +7,7 @@ and verified, and nothing runs that did not pass validation.
 
 ## Status
 
-This is v0.5, an early release. What exists:
+This is v0.6, an early release. What exists:
 
 - the lexer, parser, typed AST and diagnostics;
 - the type system;
@@ -32,7 +32,11 @@ This is v0.5, an early release. What exists:
 - agents: a local model works toward an objective with a fixed set of tools.
   Every tool call is checked and recorded like a step, within budgets for turns,
   tool calls and tokens. An agent can pause for approval and resume. See
-  [RUNTIME_SPEC.md](docs/RUNTIME_SPEC.md#agents).
+  [RUNTIME_SPEC.md](docs/RUNTIME_SPEC.md#agents);
+- `code.python`: Python in a fresh Docker container with no network, no host
+  files and resource limits, never on the host; and `web.fetch`, which obeys
+  robots.txt, spaces out requests and refuses private addresses. See
+  [SECURITY.md](docs/SECURITY.md#the-code-sandbox).
 
 The commands are `ael check`, `ael ast`, `ael capabilities list|describe`,
 `ael builtins`, `ael compile`, `ael ir`, `ael plan`, `ael visualize`, `ael run`,
@@ -47,7 +51,7 @@ every call, and irreversible effects need approval. See
 **Not implemented yet:**
 
 - agent memory (`memory: read` / `read_write`);
-- sandboxed code execution and web fetching (PR 10).
+- a browser, directory watching and an MCP bridge (PR 11).
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the PR-by-PR plan and the research
 behind it.
@@ -70,6 +74,7 @@ ael run triage_invoices.ael -i invoice=data/invoices/acme-2026-11.txt --mock moc
 ael run ask_documents.ael -i question="What is local-first?" --mock mocks/ask_documents.json
 ael models --check            # after adding [models] to ael.toml: then drop the --mock flags
 ael run research_agent.ael -i question="What does local-first mean here?"   # an agent; needs [models]
+ael run page_report.ael -i url=https://example.com/   # web.fetch + code.python; needs Docker
 ael runs                                  # stored in .ael/runs.sqlite3
 ael inspect <run-id>                      # nodes, results, approvals
 ael replay <run-id>                       # re-run from checkpoints, calling nothing

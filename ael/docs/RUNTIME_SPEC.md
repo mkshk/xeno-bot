@@ -4,7 +4,7 @@ The runtime executes an `ael-ir/1` document (see IR.md). It never sees source
 code. It does exactly what the compiled graph says, and every failure ends up as
 a typed error record.
 
-> **Implemented (PR 4 to PR 9):**
+> **Implemented (PR 4 to PR 10):**
 > - scheduling, node states, retries with backoff, timeouts and verification;
 > - `if`, bounded `for each` and `parallel`, with fail-fast cancellation;
 > - result types checked against capability contracts;
@@ -15,7 +15,8 @@ a typed error record.
 > - persistence: a run store (SQLite, or Postgres with `ael[postgres]`), per-node checkpoints, approvals
 >   that wait in the store, `ael runs / inspect / approve / resume / replay`;
 > - local model capabilities (`llm.*`, `data.extract`, `vector.rank`), with roles from the policy (see MODELS.md);
-> - dry runs (`ael run --dry-run`), on synthesized results.
+> - dry runs (`ael run --dry-run`), on synthesized results;
+> - `code.python` in a Docker sandbox and `web.fetch` under robots.txt (see SECURITY.md).
 >
 > **Not yet:** agent memory.
 

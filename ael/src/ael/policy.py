@@ -56,6 +56,17 @@ class Policy:
     resources: dict[str, int] = field(default_factory=lambda: {"gpu": 1})
     source: str | None = None
     models: Any = None  # ael.models.ModelConfig, from [models]; None: no model can be called
+    sandbox: Any = None  # ael.sandbox.SandboxConfig (defaults unless [sandbox] changes them)
+    web: Any = None  # ael.web.WebConfig (defaults unless [web] changes them)
+
+    def __post_init__(self) -> None:
+        from .sandbox import SandboxConfig
+        from .web import WebConfig
+
+        if self.sandbox is None:
+            self.sandbox = SandboxConfig()
+        if self.web is None:
+            self.web = WebConfig()
 
     @classmethod
     def deny_all(cls) -> "Policy":
@@ -87,7 +98,7 @@ class Policy:
     @classmethod
     def from_dict(cls, data: dict, base: str, source: str | None = None) -> "Policy":
         where = source or "policy"
-        unknown = set(data) - {"permissions", "approvals", "limits", "resources", "models"}
+        unknown = set(data) - {"permissions", "approvals", "limits", "resources", "models", "sandbox", "web"}
         if unknown:
             raise PolicyError(f"{where}: unknown sections {', '.join(sorted(unknown))}")
         raw = data.get("permissions", {})
@@ -122,6 +133,20 @@ class Policy:
                 setattr(policy, key, value)
         if "timeout" in limits:
             policy.timeout_ms = _duration(limits["timeout"], where)
+
+        def section_duration(text, key):
+            return _duration(text, where, key)
+
+        from .sandbox import SandboxConfig
+        from .web import WebConfig
+
+        try:
+            if "sandbox" in data:
+                policy.sandbox = SandboxConfig.from_dict(data["sandbox"], where, section_duration)
+            if "web" in data:
+                policy.web = WebConfig.from_dict(data["web"], where, section_duration)
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from None
 
         resources = data.get("resources", {})
         for name, count in resources.items():
@@ -159,16 +184,20 @@ class Policy:
         else:
             lines.append("  model roles:")
             lines.extend(f"    {line}" for line in self.models.describe())
+        if self.permissions.has("code.python"):
+            lines.append(f"  {self.sandbox.describe()}")
+        if self.permissions.has("web.fetch"):
+            lines.append(f"  {self.web.describe()}")
         return "\n".join(lines)
 
 
-def _duration(text, where: str) -> int:
+def _duration(text, where: str, key: str = "limits.timeout") -> int:
     try:
         toks = tokenize(str(text))
     except Exception:
         toks = []
     if len(toks) != 2 or toks[0].kind is not T.DURATION:
-        raise PolicyError(f"{where}: limits.timeout must be a duration such as \"30m\"")
+        raise PolicyError(f"{where}: {key} must be a duration such as \"30s\"")
     return int(toks[0].value)
 
 

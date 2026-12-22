@@ -14,8 +14,8 @@ PRs land, so the **Status** column is the source of truth for what is implemente
 | 6 | Persistence (SQLite, then Postgres), per-node checkpoints, `resume / approve / inspect / replay` | done (#10): v0.2 |
 | 7 | Local AI capabilities: Ollama adapter, model roles, GPU semaphore, `llm.*`, embeddings, vector ranking | done (#11): v0.3 |
 | 8 | Planner: natural language to AEL source, with a compile-and-repair loop, JSON-outline fallback and an eval set | done (#12): v0.4 |
-| 9 | Agents: model-backed agents (deterministic ones and sub-workflows exist since PR 4), budgets, permission intersection, tool calls as checkpointed steps | **this PR: v0.5** |
-| 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | planned |
+| 9 | Agents: model-backed agents (deterministic ones and sub-workflows exist since PR 4), budgets, permission intersection, tool calls as checkpointed steps | done (#13): v0.5 |
+| 10 | Sandboxed `code.python` (Docker, no network); `web.fetch` with robots.txt and rate limits | **this PR: v0.6** |
 | 11 | Optional Playwright browser, directory watch and ingestion, MCP capability bridge | planned |
 | later | LSP and syntax highlighting, Xeno integration (run workflows from chat) | idea |
 
@@ -41,6 +41,9 @@ PR 5 completed all of these. `tests/test_real_capabilities.py` runs the three ex
 | Tool contracts use JSON Schema input and output plus behaviour hints: readOnly, destructive, idempotent, openWorld. | MCP tools spec, <https://modelcontextprotocol.io/specification/latest/server/tools> | Capabilities declare input and output types and an **effect class** (read / write / irreversible / external) plus `idempotent`. This maps one-to-one onto MCP annotations, so an MCP bridge (PR 11) is a thin adapter. |
 | A configuration language can be deterministic and hermetic: no unbounded loops, no recursion, no ambient I/O. | Starlark spec, <https://github.com/bazelbuild/starlark/blob/master/spec.md> | `for each` needs a bounded iterable and accepts a `limit`. There is no `while` and no recursion. Builtins are pure. All I/O goes through capabilities. |
 | Durable execution records an event history. Replay re-uses recorded activity results. | Temporal event history, <https://docs.temporal.io/encyclopedia/event-history> | Each node is checkpointed with its inputs hash and result. Resume re-uses successful nodes. Interrupted side effects are **not** re-run blindly: they go to `WAITING_FOR_APPROVAL` unless idempotent. |
+| robots.txt: a 4xx answer means "no rules"; 5xx or no answer means "assume complete disallow"; follow at least 5 redirects; cache for at most 24 hours. | RFC 9309, Robots Exclusion Protocol, <https://www.rfc-editor.org/rfc/rfc9309> | `web.fetch` follows these rules, with one stricter choice: 401 and 403 count as "access restricted" and block fetching. |
+| SSRF: check the address a host resolves to, block private and local ranges, and beware of DNS rebinding between the check and the connection. | OWASP SSRF Prevention Cheat Sheet, <https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html> | Private addresses are refused by default. The checked address is the one connected to, and every redirect hop is checked again. |
+| Containers share the host kernel. Isolation comes from namespaces, cgroups, dropped capabilities, seccomp and `no-new-privileges`. | Docker Engine security, <https://docs.docker.com/engine/security/> | `code.python` uses every one of these plus `--network none`, a read-only root, no mounts and resource limits. SECURITY.md says plainly that a VM-backed runtime is needed for hostile code. |
 
 ## Design decisions
 
@@ -56,7 +59,25 @@ These are fixed for v0.1. Changing one needs a note here.
 - **Execution and reasoning are separate.** The runtime is deterministic. LLM calls are ordinary capabilities with recorded results. The planner only produces source, which then goes through the same checks as hand-written code.
 - **Small core.** The core uses only the standard library. Optional extras (for example `pypdf` for PDFs, `psycopg` for Postgres) are imported lazily and reported clearly when missing.
 
-## PR 9 scope (this PR): v0.5
+## PR 10 scope (this PR): v0.6
+
+- `src/ael/sandbox.py` and the `code.python` capability:
+  - a fresh container per call: no network, no mounts, a read-only root, `nobody`, all capabilities dropped;
+  - memory, CPU, process, file and time limits from the policy's `[sandbox]` section;
+  - data in and out as JSON over stdin and stdout, with output capped at both ends;
+  - the image is never pulled.
+- `src/ael/web.py` and the `web.fetch` capability:
+  - robots.txt per RFC 9309, cached, with `Crawl-delay`;
+  - per-host spacing; private addresses refused, with the checked address pinned for the connection;
+  - every redirect checked against the grants; text only; a capped body.
+- Permissions: `web.*` grants are URL patterns (host, `*.` subdomains, scheme + host + path prefix), with matching and intersection.
+- Policy: `[sandbox]` and `[web]`; `ael policy` shows them when the scopes are granted. Implementations get the policy through `ctx.policy`.
+- Example: `examples/page_report.ael`. The example policy asks before running code.
+- Tests: URL patterns; robots.txt rules and status codes; pacing; private addresses; redirects; content handling, all against a local server. The sandbox is tested both with a fake `docker` and for real (no network, read-only root, memory, processes, time, output caps, cleanup).
+
+Out of scope: other languages, packages inside the sandbox (use an image that has them), files mounted into the sandbox (read them with `filesystem.read` and pass them as `input`), and a shared rate limit across processes.
+
+## PR 9 scope: v0.5
 
 - `src/ael/runtime/agent.py`: the agent loop.
   - The prompt is generated from the tools' contracts.
