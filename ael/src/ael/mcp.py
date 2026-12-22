@@ -140,7 +140,8 @@ class Client:
         except OSError as exc:
             raise MCPError(f"cannot start MCP server {config.name} ({config.command[0]}): {exc.strerror}",
                            type="McpUnavailable", retryable=False) from None
-        threading.Thread(target=self._drain_stderr, daemon=True).start()
+        self.stderr_reader = threading.Thread(target=self._drain_stderr, daemon=True)
+        self.stderr_reader.start()
         self.lines: list[bytes] = []
         self.cond = threading.Condition()
         self.closed = False
@@ -171,6 +172,11 @@ class Client:
             raise self._gone() from None
 
     def _gone(self) -> MCPError:
+        try:  # let it finish exiting, so its last words on stderr are in the message
+            self.proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        self.stderr_reader.join(timeout=1)
         tail = self.stderr_tail.decode("utf-8", "replace").strip()[-500:]
         return MCPError(f"MCP server {self.config.name} stopped" + (f": {tail}" if tail else ""),
                         type="McpUnavailable", retryable=True)
